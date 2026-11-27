@@ -263,4 +263,37 @@ public class SonarAnalyzerRulesNewShould(PackageFixture fixture, ITestOutputHelp
 
         buildOutput.HasError("S8970").ShouldBeTrue();
     }
+
+    [Fact]
+    [RuleDoc("S6802", "Using lambda expressions in loops should be avoided in Blazor markup section",
+        HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-6802/")]
+    public async Task ProhibitLambdaExpressionsInLoopsInBlazorMarkup()
+    {
+        using var project = await CreateProjectBuilderAsync(
+            packageReferences: [("Microsoft.AspNetCore.Components.Web", "10.0.0")],
+            sdk: "Microsoft.NET.Sdk.Razor");
+        await project.AddFileAsync("Program.cs", "return;\r\n");
+        await project.AddFileAsync("Items.razor", """
+            @using Microsoft.AspNetCore.Components.Web
+            @foreach (var item in _items)
+            {
+                <button @onclick="() => Select(item)">@item</button>
+            }
+
+            @code {
+                private readonly string[] _items = ["a", "b"];
+
+                public string Selected { get; private set; } = string.Empty;
+
+                private void Select(string item)
+                {
+                    Selected = item;
+                }
+            }
+
+            """);
+        var buildOutput = await project.BuildAndGetOutputAsync();
+
+        buildOutput.HasError("S6802").ShouldBeTrue();
+    }
 }
