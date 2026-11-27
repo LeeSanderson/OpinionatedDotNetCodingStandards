@@ -172,12 +172,12 @@ public static class AnalyzerResolver
 
     private static readonly Regex RoslynVersionPattern = new(@"^roslyn(\d+)\.(\d+)$", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
 
-    private const int FlatLegacySegments = 2;
-    private const int PlatformNeutralSegments = 3;
-    private const int DirectCsharpSegments = 4;
-    private const int RoslynVersionedSegments = 5;
-    private const int RoslynFolderIndex = 2;
-    private const int CsharpSegmentIndexInVersioned = 3;
+    private const int SegmentCountOfAnalyzersNameDll = 2;
+    private const int SegmentCountOfAnalyzersDotnetNameDll = 3;
+    private const int SegmentCountOfAnalyzersDotnetCsNameDll = 4;
+    private const int SegmentCountOfAnalyzersDotnetRoslynVersionCsNameDll = 5;
+    private const int IndexOfSegmentAfterDotnetHoldingRoslynVersionOrCs = 2;
+    private const int IndexOfCsSegmentAfterRoslynVersion = 3;
 
     private static List<string> CollectCsharpAnalyzerFiles(JsonElement files)
     {
@@ -194,7 +194,7 @@ public static class AnalyzerResolver
             }
 
             var parts = filePath.Split('/');
-            if (parts.Length >= FlatLegacySegments && parts[0] == "analyzers" && IsCsharpAnalyzerLayout(parts))
+            if (parts.Length >= SegmentCountOfAnalyzersNameDll && parts[0] == "analyzers" && IsCsharpAnalyzerLayout(parts))
             {
                 result.Add(filePath);
             }
@@ -205,27 +205,27 @@ public static class AnalyzerResolver
 
     private static bool IsCsharpAnalyzerLayout(string[] parts)
     {
-        if (parts.Length == FlatLegacySegments)
+        if (parts.Length == SegmentCountOfAnalyzersNameDll)
         {
             return true;
         }
 
-        if (parts.Length < PlatformNeutralSegments || parts[1] != "dotnet")
+        if (parts.Length < SegmentCountOfAnalyzersDotnetNameDll || parts[1] != "dotnet")
         {
             return false;
         }
 
-        if (parts.Length == PlatformNeutralSegments)
+        if (parts.Length == SegmentCountOfAnalyzersDotnetNameDll)
         {
             return true;
         }
 
-        if (parts.Length == DirectCsharpSegments && parts[RoslynFolderIndex] == "cs")
+        if (parts.Length == SegmentCountOfAnalyzersDotnetCsNameDll && parts[IndexOfSegmentAfterDotnetHoldingRoslynVersionOrCs] == "cs")
         {
             return true;
         }
 
-        if (parts.Length == RoslynVersionedSegments && RoslynVersionPattern.IsMatch(parts[RoslynFolderIndex]) && parts[CsharpSegmentIndexInVersioned] == "cs")
+        if (parts.Length == SegmentCountOfAnalyzersDotnetRoslynVersionCsNameDll && RoslynVersionPattern.IsMatch(parts[IndexOfSegmentAfterDotnetHoldingRoslynVersionOrCs]) && parts[IndexOfCsSegmentAfterRoslynVersion] == "cs")
         {
             return true;
         }
@@ -239,10 +239,10 @@ public static class AnalyzerResolver
     public static IReadOnlyList<string> SelectBestRoslynVersion(IEnumerable<string> candidates, Version maxRoslynVersion)
     {
         var all = candidates.ToList();
-        var flat = all.Where(p => p.Split('/').Length == FlatLegacySegments).ToList();
-        var platformNeutral = all.Where(p => p.Split('/').Length == PlatformNeutralSegments).ToList();
-        var versioned = all.Where(p => p.Split('/').Length == RoslynVersionedSegments).ToList();
-        var direct = all.Where(p => p.Split('/').Length == DirectCsharpSegments).ToList();
+        var flat = all.Where(p => p.Split('/').Length == SegmentCountOfAnalyzersNameDll).ToList();
+        var platformNeutral = all.Where(p => p.Split('/').Length == SegmentCountOfAnalyzersDotnetNameDll).ToList();
+        var versioned = all.Where(p => p.Split('/').Length == SegmentCountOfAnalyzersDotnetRoslynVersionCsNameDll).ToList();
+        var direct = all.Where(p => p.Split('/').Length == SegmentCountOfAnalyzersDotnetCsNameDll).ToList();
 
         if (versioned.Count == 0)
         {
@@ -250,7 +250,7 @@ public static class AnalyzerResolver
         }
 
         var parsedFolders = versioned
-            .Select(p => p.Split('/')[RoslynFolderIndex])
+            .Select(p => p.Split('/')[IndexOfSegmentAfterDotnetHoldingRoslynVersionOrCs])
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Select(folder => (folder, match: RoslynVersionPattern.Match(folder)))
             .Where(x => x.match.Success)
@@ -272,7 +272,7 @@ public static class AnalyzerResolver
         return [
             .. flat,
             .. platformNeutral,
-            .. versioned.Where(p => p.Split('/')[RoslynFolderIndex].Equals(bestFolder, StringComparison.OrdinalIgnoreCase)),
+            .. versioned.Where(p => p.Split('/')[IndexOfSegmentAfterDotnetHoldingRoslynVersionOrCs].Equals(bestFolder, StringComparison.OrdinalIgnoreCase)),
         ];
     }
 }

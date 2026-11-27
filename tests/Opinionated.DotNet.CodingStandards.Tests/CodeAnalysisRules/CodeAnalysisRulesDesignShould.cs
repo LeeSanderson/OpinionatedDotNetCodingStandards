@@ -655,7 +655,7 @@ public class CodeAnalysisRulesDesignShould(PackageFixture fixture, ITestOutputHe
     [Fact]
     [RuleDoc("CA1061", "Do not hide base class methods",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1061")]
-    public async Task ProhibitHidingBaseClassMethodsWithLessDerivedType()
+    public async Task ProhibitNonVirtualBaseMethodHiddenByOverloadWithLessDerivedParameter()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -674,7 +674,7 @@ public class CodeAnalysisRulesDesignShould(PackageFixture fixture, ITestOutputHe
     [Fact]
     [RuleDoc("CA1066", "Implement IEquatable when overriding Object.Equals",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1066")]
-    public async Task RequireIEquatableWhenOverridingObjectEquals()
+    public async Task RequireIEquatableWhenStructOverridesObjectEquals()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -698,7 +698,7 @@ public class CodeAnalysisRulesDesignShould(PackageFixture fixture, ITestOutputHe
     [Fact]
     [RuleDoc("CA1016", "Mark assemblies with assembly version",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1016")]
-    public async Task RequireAssemblyVersionAttribute()
+    public async Task RequireAssemblyVersionAttributeOnceSdkNoLongerGeneratesIt()
     {
         using var project = await CreateProjectBuilderAsync(properties:
         [

@@ -6,6 +6,8 @@ namespace Opinionated.DotNet.CodingStandards.Tests.CodingStandards;
 public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelper testOutputHelper)
     : CodingStandardsTestBase(fixture, testOutputHelper)
 {
+    private const string VarPreferenceRulesTrippedByTheExplicitlyTypedCollectionExpressionTarget = "IDE0007;IDE0008";
+
     [Fact]
     public async Task IgnoreNameCanBeSimplifiedAsOnlyTreatedAsErrorsInIde()
     {
@@ -29,7 +31,7 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("CA1866", "Use char overload",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1866")]
-    public async Task AllowIndividualRuleSuppressionViaNoWarn()
+    public async Task AllowIndividualRuleSuppressionViaNoWarnWithoutSilencingOtherRules()
     {
         using var project = await CreateProjectBuilderAsync(properties: [(Name: "NoWarn", Value: "RS0030")]);
         await project.AddFileAsync("Program.cs", "_ = System.DateTime.Now;\r\n_ = \"hello\".IndexOf(\"h\");\r\n");
@@ -822,7 +824,7 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE0030", "Use coalesce expression",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide0030")]
-    public async Task UseCoalesceExpressionForNullableValueType()
+    public async Task UseCoalesceExpressionForNotHasValueTernaryOnNullableValueType()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -843,7 +845,7 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE0031", "Use null propagation",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide0031")]
-    public async Task UseNullPropagation()
+    public async Task UseNullPropagationForPropertyAccessOnNullCheckedReference()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -890,7 +892,7 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE0070", "Use 'System.HashCode'",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide0070")]
-    public async Task UseSystemHashCodeInsteadOfManualHashCodeAccumulator()
+    public async Task UseSystemHashCodeInsteadOfMultiStatementHashCodeAccumulator()
     {
         using var project = await CreateProjectBuilderAsync();
 
@@ -1028,7 +1030,7 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE0260", "Use pattern matching",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide0260")]
-    public async Task UsePatternMatchingOverAsWithMemberAccess()
+    public async Task UsePatternMatchingOverAsCastNullConditionalMemberComparedToConstant()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -1049,7 +1051,7 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE0280", "Use 'nameof'",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide0280")]
-    public async Task UseNameofInsteadOfStringLiteral()
+    public async Task UseNameofInsteadOfStringLiteralInNullableAnalysisAttribute()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -1072,10 +1074,10 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE0304", "Simplify collection initialization",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide0304")]
-    public async Task SimplifyBuilderCollectionInitialization()
+    public async Task SimplifyBuilderCollectionInitializationAssignedToExplicitlyTypedLocal()
     {
         using var project = await CreateProjectBuilderAsync(properties: [
-            (Name: "NoWarn", Value: "IDE0007;IDE0008"),
+            (Name: "NoWarn", Value: VarPreferenceRulesTrippedByTheExplicitlyTypedCollectionExpressionTarget),
         ]);
         await project.AddFileAsync(
             "Program.cs",
@@ -1152,7 +1154,7 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE2005", "Blank line not allowed after conditional expression token",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide2005")]
-    public async Task ProhibitBlankLineAfterConditionalExpressionToken()
+    public async Task ProhibitBothConditionalExpressionTokensEndingTheirLines()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -1177,7 +1179,7 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE2006", "Blank line not allowed after arrow expression clause token",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide2006")]
-    public async Task ProhibitBlankLineAfterArrowExpressionClauseToken()
+    public async Task ProhibitBlankLineAfterArrowExpressionClauseTokenOnceLocalEditorConfigRevokesPackageAllowance()
     {
         using var project = await CreateProjectBuilderAsync();
 

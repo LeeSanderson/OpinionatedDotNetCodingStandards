@@ -7,6 +7,8 @@ public class CodeAnalysisRulesPerformanceModernShould(PackageFixture fixture, IT
     : CodingStandardsTestBase(fixture, testOutputHelper)
 {
     private const string LangVersionBeforeParamsSpanOverloadsCaptureTheSingleTaskCall = "12";
+    private const string LoggingAbstractionsWithoutWhichTheLoggerAnalyzerBails = "Microsoft.Extensions.Logging.Abstractions";
+    private const string OrthogonalLoggerMessageDelegateRuleFiringOnTheSameCall = "CA1848";
 
     [Fact]
     [RuleDoc("CA1841", "Prefer Dictionary.Contains methods",
@@ -561,8 +563,8 @@ public class CodeAnalysisRulesPerformanceModernShould(PackageFixture fixture, IT
     public async Task AvoidPotentiallyExpensiveLogging()
     {
         using var project = await CreateProjectBuilderAsync(
-            properties: [(Name: "NoWarn", Value: "CA1848")],
-            packageReferences: [(Name: "Microsoft.Extensions.Logging.Abstractions", Version: "10.0.0")]);
+            properties: [(Name: "NoWarn", Value: OrthogonalLoggerMessageDelegateRuleFiringOnTheSameCall)],
+            packageReferences: [(Name: LoggingAbstractionsWithoutWhichTheLoggerAnalyzerBails, Version: "10.0.0")]);
         await project.AddFileAsync(
             "Program.cs",
             """
@@ -665,7 +667,7 @@ public class CodeAnalysisRulesPerformanceModernShould(PackageFixture fixture, IT
     [Fact]
     [RuleDoc("CA1845", "Use span-based 'string.Concat'",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1845")]
-    public async Task UseSpanBasedStringConcat()
+    public async Task UseSpanBasedStringConcatForPlusOperatorWithSubstringOperand()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -691,7 +693,7 @@ public class CodeAnalysisRulesPerformanceModernShould(PackageFixture fixture, IT
     [Fact]
     [RuleDoc("CA1846", "Prefer 'AsSpan' over 'Substring'",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1846")]
-    public async Task PreferAsSpanOverSubstring()
+    public async Task PreferAsSpanOverSubstringPassedToMethodWithSpanOverload()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -816,7 +818,7 @@ public class CodeAnalysisRulesPerformanceModernShould(PackageFixture fixture, IT
     [Fact]
     [RuleDoc("CA1870", "Use a cached 'SearchValues' instance",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1870")]
-    public async Task UseCachedSearchValuesInstance()
+    public async Task UseCachedSearchValuesForAtLeastSixConstantValuesPassedDirectly()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(

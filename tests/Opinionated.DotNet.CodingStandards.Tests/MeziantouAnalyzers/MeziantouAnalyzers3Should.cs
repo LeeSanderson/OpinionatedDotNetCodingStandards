@@ -723,7 +723,7 @@ public class MeziantouAnalyzers3Should(PackageFixture fixture, ITestOutputHelper
     [Fact]
     [RuleDoc("MA0220", "The configured regular expression is not valid",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0220.md")]
-    public async Task ProhibitInvalidConfiguredRegularExpression()
+    public async Task ProhibitUnparsableRegexInBareMeziantouEditorConfigOption()
     {
         using var project = await CreateProjectBuilderAsync();
 
@@ -743,7 +743,7 @@ public class MeziantouAnalyzers3Should(PackageFixture fixture, ITestOutputHelper
     [Fact]
     [RuleDoc("MA0221", "TryGetValue method should use [MaybeNullWhen(false)] on the value parameter",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0221.md")]
-    public async Task UseMaybeNullWhenFalseOnTryGetValueOutParameter()
+    public async Task UseMaybeNullWhenFalseOnReimplementedIDictionaryTryGetValueOutParameter()
     {
         using var project = await CreateProjectBuilderAsync();
 
@@ -767,7 +767,7 @@ public class MeziantouAnalyzers3Should(PackageFixture fixture, ITestOutputHelper
     [Fact]
     [RuleDoc("MA0222", "JsonSourceGenerationOptions should set RespectNullableAnnotations",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0222.md")]
-    public async Task RequireRespectNullableAnnotationsOnJsonSourceGenerationOptions()
+    public async Task RequireRespectNullableAnnotationsOnBareJsonSourceGenerationOptionsAttribute()
     {
         using var project = await CreateProjectBuilderAsync();
 
@@ -795,7 +795,7 @@ public class MeziantouAnalyzers3Should(PackageFixture fixture, ITestOutputHelper
     [Fact]
     [RuleDoc("MA0223", "JsonSourceGenerationOptions should set RespectRequiredConstructorParameters",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0223.md")]
-    public async Task RequireRespectRequiredConstructorParametersOnJsonSourceGenerationOptions()
+    public async Task RequireRespectRequiredConstructorParametersOnJsonSourceGenerationOptionsThatOnlySetsRespectNullableAnnotations()
     {
         using var project = await CreateProjectBuilderAsync();
 
@@ -823,7 +823,7 @@ public class MeziantouAnalyzers3Should(PackageFixture fixture, ITestOutputHelper
     [Fact]
     [RuleDoc("MA0224", "JsonSerializerOptions should set RespectNullableAnnotations",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0224.md")]
-    public async Task RequireRespectNullableAnnotationsOnJsonSerializerOptions()
+    public async Task RequireRespectNullableAnnotationsOnFreshJsonSerializerOptionsInitializer()
     {
         using var project = await CreateProjectBuilderAsync();
 
@@ -849,7 +849,7 @@ public class MeziantouAnalyzers3Should(PackageFixture fixture, ITestOutputHelper
     [Fact]
     [RuleDoc("MA0225", "JsonSerializerOptions should set RespectRequiredConstructorParameters",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0225.md")]
-    public async Task RequireRespectRequiredConstructorParametersOnJsonSerializerOptions()
+    public async Task RequireRespectRequiredConstructorParametersOnJsonSerializerOptionsThatOnlySetsRespectNullableAnnotations()
     {
         using var project = await CreateProjectBuilderAsync();
 

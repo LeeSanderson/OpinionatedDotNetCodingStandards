@@ -6,6 +6,9 @@ namespace Opinionated.DotNet.CodingStandards.Tests.CodeAnalysisRules;
 public class CodeAnalysisRulesReliabilityShould(PackageFixture fixture, ITestOutputHelper testOutputHelper)
     : CodingStandardsTestBase(fixture, testOutputHelper)
 {
+    private const string LoggingAbstractionsWithoutWhichTheLoggerAnalyzerBails = "Microsoft.Extensions.Logging.Abstractions";
+    private const string CorruptedStateAttributeObsoletionThatWouldFailTheBuildFirst = "SYSLIB0032";
+
     [Fact]
     [RuleDoc("CA2002", "Do not lock on objects with weak identity",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2002")]
@@ -408,7 +411,7 @@ public class CodeAnalysisRulesReliabilityShould(PackageFixture fixture, ITestOut
     public async Task ProhibitInvalidBracesInLogMessageTemplate()
     {
         using var project = await CreateProjectBuilderAsync(
-            packageReferences: [(Name: "Microsoft.Extensions.Logging.Abstractions", Version: "10.0.0")]);
+            packageReferences: [(Name: LoggingAbstractionsWithoutWhichTheLoggerAnalyzerBails, Version: "10.0.0")]);
         await project.AddFileAsync(
             "Program.cs",
             """
@@ -434,7 +437,7 @@ public class CodeAnalysisRulesReliabilityShould(PackageFixture fixture, ITestOut
     [Fact]
     [RuleDoc("CA2020", "Prevent behavioral change caused by built-in operators of IntPtr and UIntPtr",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2020")]
-    public async Task PreventBehavioralChangeFromIntPtrOperators()
+    public async Task PreventBehavioralChangeFromCheckedIntPtrOperatorsSpelledWithoutTheNintAlias()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -461,9 +464,9 @@ public class CodeAnalysisRulesReliabilityShould(PackageFixture fixture, ITestOut
     [Fact]
     [RuleDoc("CA2153", "Do Not Catch Corrupted State Exceptions",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2153")]
-    public async Task ProhibitCatchingCorruptedStateExceptions()
+    public async Task ProhibitCatchingGeneralExceptionsInHandleProcessCorruptedStateExceptionsMethod()
     {
-        using var project = await CreateProjectBuilderAsync(properties: [(Name: "NoWarn", Value: "SYSLIB0032")]);
+        using var project = await CreateProjectBuilderAsync(properties: [(Name: "NoWarn", Value: CorruptedStateAttributeObsoletionThatWouldFailTheBuildFirst)]);
         await project.AddFileAsync(
             "Program.cs",
             """
@@ -488,7 +491,7 @@ public class CodeAnalysisRulesReliabilityShould(PackageFixture fixture, ITestOut
     [Fact]
     [RuleDoc("CA2216", "Disposable types should declare finalizer",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2216")]
-    public async Task DisposableTypesShouldDeclareFinalizer()
+    public async Task DisposableTypesAssigningPInvokeHandleToFieldShouldDeclareFinalizer()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(

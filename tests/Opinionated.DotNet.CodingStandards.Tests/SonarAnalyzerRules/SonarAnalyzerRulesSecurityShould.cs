@@ -7,6 +7,9 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
     : CodingStandardsTestBase(fixture, testOutputHelper)
 {
     private const string HotspotRulesOnlyFireWhenListedInSonarLintXml = "SonarLint.xml";
+    private const string StandalonePackageThatShipsCookieOptions = "Microsoft.AspNetCore.Http";
+    private const string StandalonePackageThatShipsCorsPolicyBuilder = "Microsoft.AspNetCore.Cors";
+    private const string LastStandaloneAspNetCorePackageVersionBeforeSharedFrameworkOnly = "2.3.10";
 
     [Fact]
     [RuleDoc("S1313", "Using hardcoded IP addresses is security-sensitive",
@@ -65,7 +68,7 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
     public async Task WarnOnCookieWithoutSecureFlag()
     {
         using var project = await CreateProjectBuilderAsync(
-            packageReferences: [(Name: "Microsoft.AspNetCore.Http", Version: "2.3.10")],
+            packageReferences: [(Name: StandalonePackageThatShipsCookieOptions, Version: LastStandaloneAspNetCorePackageVersionBeforeSharedFrameworkOnly)],
             additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
         await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
@@ -279,7 +282,7 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
     public async Task WarnOnCookieWithoutHttpOnlyFlag()
     {
         using var project = await CreateProjectBuilderAsync(
-            packageReferences: [(Name: "Microsoft.AspNetCore.Http", Version: "2.3.10")],
+            packageReferences: [(Name: StandalonePackageThatShipsCookieOptions, Version: LastStandaloneAspNetCorePackageVersionBeforeSharedFrameworkOnly)],
             additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
         await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
@@ -558,7 +561,7 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
     [Fact]
     [RuleDoc("S4507", "Delivering code in production with debug features activated is security-sensitive",
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-4507/")]
-    public async Task WarnOnDebugFeaturesInProduction()
+    public async Task WarnOnDeveloperExceptionPageNotGuardedByIsDevelopmentUsingStubsResolvedByFullName()
     {
         using var project = await CreateProjectBuilderAsync(additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
         await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
@@ -611,7 +614,7 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
     public async Task WarnOnDisabledCsrfProtection()
     {
         using var project = await CreateProjectBuilderAsync(
-            packageReferences: [(Name: "Microsoft.AspNetCore.Mvc", Version: "2.3.10")],
+            packageReferences: [(Name: "Microsoft.AspNetCore.Mvc", Version: LastStandaloneAspNetCorePackageVersionBeforeSharedFrameworkOnly)],
             properties:
             [
                 (Name: "NuGetAudit", Value: "false"),
@@ -672,7 +675,7 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
     public async Task WarnOnPermissiveCorsPolicy()
     {
         using var project = await CreateProjectBuilderAsync(
-            packageReferences: [(Name: "Microsoft.AspNetCore.Cors", Version: "2.3.10")],
+            packageReferences: [(Name: StandalonePackageThatShipsCorsPolicyBuilder, Version: LastStandaloneAspNetCorePackageVersionBeforeSharedFrameworkOnly)],
             additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
         await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
@@ -709,7 +712,7 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
     [Fact]
     [RuleDoc("S5332", "Using clear-text protocols is security-sensitive",
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-5332/")]
-    public async Task WarnOnClearTextProtocolUsage()
+    public async Task WarnOnClearTextSmtpClientWithoutEnableSsl()
     {
         using var project = await CreateProjectBuilderAsync(
             additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);

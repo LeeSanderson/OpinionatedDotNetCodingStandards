@@ -638,7 +638,7 @@ public class MeziantouAnalyzersExtendedShould(PackageFixture fixture, ITestOutpu
     [Fact]
     [RuleDoc("MA0054", "Embed the caught exception as innerException",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0054.md")]
-    public async Task EmbedCaughtExceptionAsInnerException()
+    public async Task EmbedCaughtExceptionAsInnerExceptionWhenExceptionTypeHasInnerExceptionOverload()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync("Program.cs", """

@@ -6,6 +6,8 @@ namespace Opinionated.DotNet.CodingStandards.Tests.CodeAnalysisRules;
 public class CodeAnalysisRulesGlobInteropMaintNamingShould(PackageFixture fixture, ITestOutputHelper testOutputHelper)
     : CodingStandardsTestBase(fixture, testOutputHelper)
 {
+    private const string LoggingAbstractionsWithoutWhichTheLoggerAnalyzerBails = "Microsoft.Extensions.Logging.Abstractions";
+
     [Fact]
     [RuleDoc("CA1304", "Specify CultureInfo",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1304")]
@@ -525,7 +527,7 @@ public class CodeAnalysisRulesGlobInteropMaintNamingShould(PackageFixture fixtur
     [Fact]
     [RuleDoc("CA1419", "Provide a parameterless constructor that is as visible as the containing type for concrete types derived from 'System.Runtime.InteropServices.SafeHandle'",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1419")]
-    public async Task RequireParameterlessConstructorOnSafeHandleSubclass()
+    public async Task ProhibitSafeHandleParameterlessConstructorLessVisibleThanTheType()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -553,7 +555,7 @@ public class CodeAnalysisRulesGlobInteropMaintNamingShould(PackageFixture fixtur
     [Fact]
     [RuleDoc("CA1511", "Use ArgumentException throw helper",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1511")]
-    public async Task UseArgumentExceptionThrowHelper()
+    public async Task UseArgumentExceptionThrowHelperWhenMessageArgumentIsEmpty()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -706,7 +708,7 @@ public class CodeAnalysisRulesGlobInteropMaintNamingShould(PackageFixture fixtur
     public async Task RequirePascalCaseForLogMessagePlaceholders()
     {
         using var project = await CreateProjectBuilderAsync(
-            packageReferences: [(Name: "Microsoft.Extensions.Logging.Abstractions", Version: "10.0.0")]);
+            packageReferences: [(Name: LoggingAbstractionsWithoutWhichTheLoggerAnalyzerBails, Version: "10.0.0")]);
         await project.AddFileAsync(
             "Program.cs",
             """

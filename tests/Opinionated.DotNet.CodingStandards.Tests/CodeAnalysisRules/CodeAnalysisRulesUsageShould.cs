@@ -6,6 +6,8 @@ namespace Opinionated.DotNet.CodingStandards.Tests.CodeAnalysisRules;
 public class CodeAnalysisRulesUsageShould(PackageFixture fixture, ITestOutputHelper testOutputHelper)
     : CodingStandardsTestBase(fixture, testOutputHelper)
 {
+    private const string LoggingAbstractionsWithoutWhichTheLoggerAnalyzerBails = "Microsoft.Extensions.Logging.Abstractions";
+
     [Fact]
     [RuleDoc("CA2101", "Specify marshaling for P/Invoke string arguments",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2101")]
@@ -35,7 +37,7 @@ public class CodeAnalysisRulesUsageShould(PackageFixture fixture, ITestOutputHel
     public async Task RequireMatchingLogMessageParameterCount()
     {
         using var project = await CreateProjectBuilderAsync(
-            packageReferences: [(Name: "Microsoft.Extensions.Logging.Abstractions", Version: "10.0.0")]);
+            packageReferences: [(Name: LoggingAbstractionsWithoutWhichTheLoggerAnalyzerBails, Version: "10.0.0")]);
         await project.AddFileAsync(
             "Program.cs",
             """
@@ -61,7 +63,7 @@ public class CodeAnalysisRulesUsageShould(PackageFixture fixture, ITestOutputHel
     public async Task RequireStaticExpressionForLogMessageTemplate()
     {
         using var project = await CreateProjectBuilderAsync(
-            packageReferences: [(Name: "Microsoft.Extensions.Logging.Abstractions", Version: "10.0.0")]);
+            packageReferences: [(Name: LoggingAbstractionsWithoutWhichTheLoggerAnalyzerBails, Version: "10.0.0")]);
         await project.AddFileAsync(
             "Program.cs",
             """
@@ -783,7 +785,7 @@ public class CodeAnalysisRulesUsageShould(PackageFixture fixture, ITestOutputHel
     public async Task ProhibitNumericLogMessagePlaceholders()
     {
         using var project = await CreateProjectBuilderAsync(
-            packageReferences: [(Name: "Microsoft.Extensions.Logging.Abstractions", Version: "10.0.0")]);
+            packageReferences: [(Name: LoggingAbstractionsWithoutWhichTheLoggerAnalyzerBails, Version: "10.0.0")]);
         await project.AddFileAsync(
             "Program.cs",
             """

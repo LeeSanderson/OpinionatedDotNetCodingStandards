@@ -464,7 +464,7 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     [Fact]
     [RuleDoc("MA0023", "Add RegexOptions.ExplicitCapture",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0023.md")]
-    public async Task RequireExplicitCaptureInRegex()
+    public async Task RequireExplicitCaptureWhenRegexOptionsArgumentIsPresent()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync("Program.cs", """
@@ -484,7 +484,7 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     [Fact]
     [RuleDoc("MA0227", "Avoid using 'Enumerable.Contains' on a set",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0227.md")]
-    public async Task ProhibitEnumerableContainsOnASet()
+    public async Task ProhibitEnumerableContainsWithComparerOnASet()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync("Program.cs", """
@@ -526,7 +526,7 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     [Fact]
     [RuleDoc("MA0240", "Do not use banned syntax",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0240.md")]
-    public async Task ProhibitBannedSyntax()
+    public async Task ProhibitSyntaxKindListedInBannedSyntaxesAdditionalFile()
     {
         using var project = await CreateProjectBuilderAsync(additionalFiles: ["BannedSyntaxes.txt"]);
         await project.AddFileAsync("BannedSyntaxes.txt", "GotoStatement; Use structured control flow instead");
@@ -551,10 +551,11 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     [Fact]
     [RuleDoc("MA0241", "The banned syntax entry is not valid",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0241.md")]
-    public async Task InvalidBannedSyntaxEntry()
+    public async Task ReportMisspelledSyntaxKindInBannedSyntaxesFile()
     {
         using var project = await CreateProjectBuilderAsync(additionalFiles: ["BannedSyntaxes.txt"]);
-        await project.AddFileAsync("BannedSyntaxes.txt", "GotoStatment; Use structured control flow instead");
+        const string misspelledGotoStatementSyntaxKind = "GotoStatment; Use structured control flow instead";
+        await project.AddFileAsync("BannedSyntaxes.txt", misspelledGotoStatementSyntaxKind);
         await project.AddFileAsync("Program.cs", """
             namespace test;
             public static class Program { public static int Main() => 0; }
@@ -567,7 +568,7 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     [Fact]
     [RuleDoc("MA0242", "Use a value factory to compute the value only when the key is not in the ConcurrentDictionary",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0242.md")]
-    public async Task UseValueFactoryForConcurrentDictionary()
+    public async Task UseValueFactoryForConcurrentDictionaryWhenValueIsAnObjectCreation()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync("Program.cs", """
@@ -591,11 +592,12 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     public async Task RequireEscapeSequenceForInvisibleCharacters()
     {
         using var project = await CreateProjectBuilderAsync();
+        const string realTabEmittedOnlyIntoTheGeneratedFile = "\t";
         await project.AddFileAsync("Program.cs", $$"""
             namespace test;
             public static class Greeter
             {
-                public static string GetMessage() => "Hello{{"\t"}}World";
+                public static string GetMessage() => "Hello{{realTabEmittedOnlyIntoTheGeneratedFile}}World";
             }
             public static class Program { public static int Main() => 0; }
             """);
@@ -607,7 +609,7 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     [Fact]
     [RuleDoc("MA0244", "Use a decimal literal instead of converting a floating-point constant to decimal",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0244.md")]
-    public async Task RequireDecimalLiteralInsteadOfFloatingPointConversion()
+    public async Task RequireDecimalLiteralInsteadOfConvertingFloatingPointConstant()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync("Program.cs", """
@@ -626,7 +628,7 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     [Fact]
     [RuleDoc("MA0245", "Review the conversion of a floating-point value to decimal",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0245.md")]
-    public async Task ReviewFloatingPointToDecimalConversion()
+    public async Task ReviewNonConstantFloatingPointToDecimalConversion()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync("Program.cs", """

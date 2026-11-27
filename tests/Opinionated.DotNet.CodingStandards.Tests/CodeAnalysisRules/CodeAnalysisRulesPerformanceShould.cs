@@ -299,7 +299,7 @@ public class CodeAnalysisRulesPerformanceShould(PackageFixture fixture, ITestOut
     [Fact]
     [RuleDoc("CA1828", "Do not use CountAsync() or LongCountAsync() when AnyAsync() can be used",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1828")]
-    public async Task RequireAnyAsyncOverCountAsync()
+    public async Task RequireAnyAsyncOverCountAsyncUsingQueryableExtensionsStubMatchedByMetadataName()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -618,7 +618,7 @@ public class CodeAnalysisRulesPerformanceShould(PackageFixture fixture, ITestOut
     [Fact]
     [RuleDoc("CA1802", "Use literals where appropriate",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1802")]
-    public async Task UseLiteralsForStaticReadonlyConstantFields()
+    public async Task UseLiteralsForNonExternallyVisibleStaticReadonlyConstantFields()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -640,7 +640,7 @@ public class CodeAnalysisRulesPerformanceShould(PackageFixture fixture, ITestOut
     [Fact]
     [RuleDoc("CA1824", "Mark assemblies with NeutralResourcesLanguageAttribute",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1824")]
-    public async Task RequireNeutralResourcesLanguageAttribute()
+    public async Task RequireNeutralResourcesLanguageAttributeWhenGeneratedResourceDesignerFileExists()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
