@@ -1,9 +1,13 @@
 # Opinionated.DotNet.CodingStandards
 
 Strongly opinionated coding standards for .NET — a single development-dependency
-package that wires in five Roslyn analyzer packages plus a curated editorconfig,
+package that wires in six Roslyn analyzer packages plus a curated editorconfig,
 MSBuild props, and targets so every project in your solution enforces the same
 quality bar automatically.
+
+The bundled analyzer packages are Meziantou.Analyzer,
+Microsoft.CodeAnalysis.BannedApiAnalyzers, Microsoft.CodeAnalysis.NetAnalyzers,
+NoComments.Analyzers, SonarAnalyzer.CSharp and StyleCop.Analyzers.
 
 ## Installation
 

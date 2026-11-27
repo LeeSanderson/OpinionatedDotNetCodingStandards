@@ -71,9 +71,9 @@ function Stop-WithError {
     exit 1
 }
 
-# The five analyzer packages are declared in exactly one place that is already kept in sync
+# The six analyzer packages are declared in exactly one place that is already kept in sync
 # with Directory.Packages.props (by CheckNugetDependenciesMatchProps.cs): the .nuspec's
-# <dependencies>. Deriving the list here means a sixth analyzer cannot silently show up in
+# <dependencies>. Deriving the list here means a new analyzer cannot silently show up in
 # the "Other packages" table.
 function Get-ShippedAnalyzerPackage {
     param([string] $Path)
