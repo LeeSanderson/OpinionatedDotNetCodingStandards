@@ -6,6 +6,8 @@ namespace Opinionated.DotNet.CodingStandards.Tests.Helpers;
 
 internal sealed class ProjectBuilder : IDisposable
 {
+    public const string DefaultSdk = "Microsoft.NET.Sdk";
+
     private const string BuildOutputFileName = "BuildOutput.sarif";
 
     private readonly TemporaryDirectory _directory;
@@ -53,14 +55,15 @@ internal sealed class ProjectBuilder : IDisposable
     public ValueTask AddCsprojFileAsync(
         (string Name, string Value)[]? properties = null,
         (string Name, string Version)[]? packageReferences = null,
-        string[]? additionalFiles = null)
+        string[]? additionalFiles = null,
+        string sdk = DefaultSdk)
     {
         var propertyElement = BuildPropertyElement(properties);
         var referencesElement = BuildReferencesElement(packageReferences);
         var additionalFilesElement = BuildAdditionalFilesElement(additionalFiles);
 
         var content = $"""
-                       <Project Sdk="Microsoft.NET.Sdk">
+                       <Project Sdk="{sdk}">
                          <PropertyGroup>
                            <OutputType>exe</OutputType>
                            <TargetFramework>net$(NETCoreAppMaximumVersion)</TargetFramework>
