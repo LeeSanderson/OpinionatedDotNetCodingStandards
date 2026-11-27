@@ -6,6 +6,8 @@ namespace Opinionated.DotNet.CodingStandards.Tests.SonarAnalyzerRules;
 public class SonarAnalyzerRulesNamingShould(PackageFixture fixture, ITestOutputHelper testOutputHelper)
     : CodingStandardsTestBase(fixture, testOutputHelper)
 {
+    private const string LangVersionWhereSonarReportsTheConflictInsteadOfTheCompiler = "13";
+
     [Fact]
     [RuleDoc("S100", "Methods and properties should be named in PascalCase",
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-100/")]
@@ -345,9 +347,7 @@ public class SonarAnalyzerRulesNamingShould(PackageFixture fixture, ITestOutputH
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-8367/")]
     public async Task WarnOnIdentifiersConflictingWithFieldContextualKeyword()
     {
-        // S8367 only fires when LangVersion < 14; pin to 13 so the Sonar analyzer
-        // reports the issue instead of the compiler emitting CS9258/CS9273.
-        using var project = await CreateProjectBuilderAsync(properties: [("LangVersion", "13")]);
+        using var project = await CreateProjectBuilderAsync(properties: [("LangVersion", LangVersionWhereSonarReportsTheConflictInsteadOfTheCompiler)]);
         await project.AddFileAsync("Program.cs", """
             namespace test;
             public static class MyClass
@@ -373,9 +373,7 @@ public class SonarAnalyzerRulesNamingShould(PackageFixture fixture, ITestOutputH
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-8368/")]
     public async Task WarnOnExtensionKeywordConflict()
     {
-        // S8368 only fires when LangVersion < 14; pin to 13 so the Sonar analyzer
-        // reports the issue instead of the compiler emitting errors.
-        using var project = await CreateProjectBuilderAsync(properties: [("LangVersion", "13")]);
+        using var project = await CreateProjectBuilderAsync(properties: [("LangVersion", LangVersionWhereSonarReportsTheConflictInsteadOfTheCompiler)]);
         await project.AddFileAsync("Program.cs", """
             namespace test;
             public class extension { }

@@ -9,8 +9,6 @@ public class AnalyzerResolverShould
     [Fact]
     public void SelectHighestRoslynFolderThatIsLoadable()
     {
-        // Meziantou.Analyzer 3.0.177 ships roslyn4.8 … roslyn5.9. A tool referencing Roslyn 5.6
-        // cannot load the 5.9 build, so 5.6 is the highest usable folder.
         List<string> candidates =
         [
             "analyzers/dotnet/roslyn4.8/cs/Meziantou.Analyzer.dll",
@@ -59,7 +57,6 @@ public class AnalyzerResolverShould
     [Fact]
     public void CompareRoslynFolderVersionsNumericallyNotLexically()
     {
-        // "roslyn4.14" > "roslyn4.8" numerically, but sorts lower as a string.
         List<string> candidates =
         [
             "analyzers/dotnet/roslyn4.8/cs/Meziantou.Analyzer.dll",

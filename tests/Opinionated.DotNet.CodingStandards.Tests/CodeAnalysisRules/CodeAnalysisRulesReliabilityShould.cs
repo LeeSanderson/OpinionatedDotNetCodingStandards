@@ -360,7 +360,6 @@ public class CodeAnalysisRulesReliabilityShould(PackageFixture fixture, ITestOut
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2026")]
     public async Task PreferJsonElementParse()
     {
-        // CA2026 fires on JsonDocument.Parse(...).RootElement when JsonElement.Parse exists (.NET 10+).
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",
@@ -383,7 +382,6 @@ public class CodeAnalysisRulesReliabilityShould(PackageFixture fixture, ITestOut
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2027")]
     public async Task CancelTaskDelayAfterWhenAny()
     {
-        // CA2027 fires when a non-cancelable Task.Delay is passed to Task.WhenAny, leaving the timer running.
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",
@@ -409,10 +407,6 @@ public class CodeAnalysisRulesReliabilityShould(PackageFixture fixture, ITestOut
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2023")]
     public async Task ProhibitInvalidBracesInLogMessageTemplate()
     {
-        // CA2023 fires from LoggerMessageDefineAnalyzer (registered on OperationKind.Invocation) on an
-        // ILogger LoggerExtensions call whose constant message-template literal has an unmatched opening
-        // brace ("{Name with value"). The analyzer only registers when the Microsoft.Extensions.Logging
-        // ILogger/LoggerExtensions/LoggerMessage types resolve, so the abstractions package is referenced.
         using var project = await CreateProjectBuilderAsync(
             packageReferences: [(Name: "Microsoft.Extensions.Logging.Abstractions", Version: "10.0.0")]);
         await project.AddFileAsync(
@@ -442,10 +436,6 @@ public class CodeAnalysisRulesReliabilityShould(PackageFixture fixture, ITestOut
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2020")]
     public async Task PreventBehavioralChangeFromIntPtrOperators()
     {
-        // CA2020 fires on a checked add/subtract where the left operand is an IntPtr/UIntPtr
-        // (using the `IntPtr` identifier, NOT the `nint` alias - the alias suppresses the rule) and
-        // the right operand is an int literal. The old probe used the `nint` alias inside `unchecked`,
-        // which fails the analyzer's IsChecked and !IsAliasUsed guards, so it never fired.
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",
@@ -473,11 +463,6 @@ public class CodeAnalysisRulesReliabilityShould(PackageFixture fixture, ITestOut
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2153")]
     public async Task ProhibitCatchingCorruptedStateExceptions()
     {
-        // CA2153 only fires on a method annotated with [HandleProcessCorruptedStateExceptions]
-        // that catches a general exception type (System.Exception / System.Object / System.SystemException)
-        // without rethrowing - NOT on catching AccessViolationException directly. The HPCSE attribute is
-        // [Obsolete(SYSLIB0032)] (a warning) in .NET 10, so SYSLIB0032 is suppressed via NoWarn so the
-        // build does not fail before CA2153 surfaces.
         using var project = await CreateProjectBuilderAsync(properties: [(Name: "NoWarn", Value: "SYSLIB0032")]);
         await project.AddFileAsync(
             "Program.cs",
@@ -505,10 +490,6 @@ public class CodeAnalysisRulesReliabilityShould(PackageFixture fixture, ITestOut
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2216")]
     public async Task DisposableTypesShouldDeclareFinalizer()
     {
-        // CA2216 registers on OperationKind.SimpleAssignment: it fires when an IDisposable class assigns
-        // an IntPtr/UIntPtr/HandleRef instance field from a P/Invoke ([DllImport]) call and declares no
-        // finalizer. The old probe declared the field with no assignment at all, so the assignment action
-        // never ran (CA1063 fired on the bad Dispose pattern instead, masking the real cause).
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",
@@ -543,8 +524,6 @@ public class CodeAnalysisRulesReliabilityShould(PackageFixture fixture, ITestOut
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2028")]
     public async Task ProhibitRedundantRegexIsMatchBeforeMatch()
     {
-        // CA2028 fires when an 'if (Regex.IsMatch(x, p))' guard is followed by 'Regex.Match(x, p)' with the
-        // same arguments inside the guarded block: the Match call alone (checking Success) does both jobs.
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",

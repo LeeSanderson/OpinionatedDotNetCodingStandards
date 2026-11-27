@@ -11,10 +11,6 @@ public class CodeAnalysisRulesUsageModernShould(PackageFixture fixture, ITestOut
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2266")]
     public async Task RequireShebangInFileBasedProgramEntryPoint()
     {
-        // The analyzer only runs on the file whose path equals the EntryPointFilePath MSBuild property
-        // (made compiler-visible by the NetAnalyzers targets), and only reports when that file uses an
-        // '#:include' or '#:ref' directive without a leading '#!' line. The compiler rejects '#:'
-        // directives in a normal project unless the FileBasedProgram feature flag is on.
         using var project = await CreateProjectBuilderAsync(properties:
         [
             ("Features", "FileBasedProgram"),
@@ -40,7 +36,6 @@ public class CodeAnalysisRulesUsageModernShould(PackageFixture fixture, ITestOut
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2267")]
     public async Task QuoteWhitespaceInFileBasedProgramDirectives()
     {
-        // The compiler rejects '#:' directives in a normal project unless the FileBasedProgram feature flag is on.
         using var project = await CreateProjectBuilderAsync(properties: [("Features", "FileBasedProgram")]);
         await project.AddFileAsync(
             "Program.cs",

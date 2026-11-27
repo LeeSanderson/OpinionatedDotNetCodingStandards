@@ -34,9 +34,6 @@ public class CodeAnalysisRulesUsageShould(PackageFixture fixture, ITestOutputHel
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2017")]
     public async Task RequireMatchingLogMessageParameterCount()
     {
-        // Microsoft.Extensions.Logging.Abstractions supplies ILogger/LoggerExtensions so the analyzer registers.
-        // The message template has two named placeholders ({Name}, {Time}) but only one argument is supplied,
-        // so paramsCount (1) != ValueNames.Count (2) and CA2017 fires.
         using var project = await CreateProjectBuilderAsync(
             packageReferences: [(Name: "Microsoft.Extensions.Logging.Abstractions", Version: "10.0.0")]);
         await project.AddFileAsync(
@@ -63,9 +60,6 @@ public class CodeAnalysisRulesUsageShould(PackageFixture fixture, ITestOutputHel
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2254")]
     public async Task RequireStaticExpressionForLogMessageTemplate()
     {
-        // Microsoft.Extensions.Logging.Abstractions supplies ILogger/LoggerExtensions so the analyzer registers.
-        // CA2254 fires: the message template is a non-constant variable, so the LoggerExtensions.LogInformation
-        // call has no static template text (TryGetFormatText returns null with usingLoggerExtensionsTypes == true).
         using var project = await CreateProjectBuilderAsync(
             packageReferences: [(Name: "Microsoft.Extensions.Logging.Abstractions", Version: "10.0.0")]);
         await project.AddFileAsync(
@@ -788,16 +782,6 @@ public class CodeAnalysisRulesUsageShould(PackageFixture fixture, ITestOutputHel
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2253")]
     public async Task ProhibitNumericLogMessagePlaceholders()
     {
-        // CA2253 (LoggerMessageDefineAnalyzer) registers its OperationKind.Invocation action
-        // only when ILogger, LoggerExtensions and LoggerMessage all resolve - all three live in
-        // Microsoft.Extensions.Logging.Abstractions, which the harness CAN add as a PackageReference
-        // (same approach already proven by the CA1727 test). For a LoggerExtensions call with a
-        // constant template containing a numeric placeholder ("{0}"), LogValuesFormatter parses
-        // ValueNames = ["0"] and the rule reports because int.TryParse("0", out _) succeeds. One
-        // placeholder + one argument keeps the arg count matched (no CA2017), and "0" is not a
-        // lower-cased name so CA1727 does not fire. CA2253 ships at Info but the package editorconfig
-        // sets dotnet_diagnostic.CA2253.severity = warning, so TreatWarningsAsErrors surfaces it as
-        // a SARIF error.
         using var project = await CreateProjectBuilderAsync(
             packageReferences: [(Name: "Microsoft.Extensions.Logging.Abstractions", Version: "10.0.0")]);
         await project.AddFileAsync(

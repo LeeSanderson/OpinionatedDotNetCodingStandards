@@ -26,7 +26,6 @@ public class CodingStandardsModernSyntaxShould(PackageFixture fixture, ITestOutp
             """);
         var buildOutput = await project.BuildAndGetOutputAsync();
 
-        // Convert to file-scoped namespace should now be a warning instead of an error
         buildOutput.HasWarning("IDE0161").ShouldBeTrue();
     }
 
@@ -223,7 +222,7 @@ public class CodingStandardsModernSyntaxShould(PackageFixture fixture, ITestOutp
             """);
         var buildOutput = await project.BuildAndGetOutputAsync();
 
-        buildOutput.HasError("IDE0161").ShouldBeTrue(); // Convert to file-scoped namespace
+        buildOutput.HasError("IDE0161").ShouldBeTrue();
     }
 
     [Fact]

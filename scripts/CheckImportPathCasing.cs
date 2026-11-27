@@ -5,7 +5,7 @@ using System.Xml;
 await Console.Out.WriteLineAsync("Checking that MSBuild import paths resolve with correct casing...");
 var rootDirectory = GetRootDirectory();
 
-var trackedPaths = await LoadTrackedPathsAsync(rootDirectory);
+var trackedPaths = await LoadGitTrackedCasingThatCaseInsensitiveFilesystemsHideAsync(rootDirectory);
 if (trackedPaths == null)
 {
     return 1;
@@ -14,9 +14,8 @@ if (trackedPaths == null)
 var propsAndTargetsFiles = FindPropsAndTargetsFiles(rootDirectory).ToList();
 await Console.Out.WriteLineAsync($"Found {propsAndTargetsFiles.Count} .props/.targets file(s) to check.");
 
-// Materialize (not lazily "All") so every file is checked and reported, not just the first failure.
-var checkResults = propsAndTargetsFiles.Select(file => CheckImports(rootDirectory, file, trackedPaths)).ToList();
-var succeeded = checkResults.TrueForAll(result => result);
+var resultsForEveryFileNotJustTheFirstFailure = propsAndTargetsFiles.Select(file => CheckImports(rootDirectory, file, trackedPaths)).ToList();
+var succeeded = resultsForEveryFileNotJustTheFirstFailure.TrueForAll(result => result);
 
 if (succeeded)
 {
@@ -67,14 +66,8 @@ static string ResolveExecutablePath(string executableName)
         ?? throw new InvalidOperationException($"Could not locate '{executableName}' on the PATH.");
 }
 
-static async Task<HashSet<string>?> LoadTrackedPathsAsync(string rootDirectory)
+static async Task<HashSet<string>?> LoadGitTrackedCasingThatCaseInsensitiveFilesystemsHideAsync(string rootDirectory)
 {
-    // Compare against the git-*tracked* tree (`git ls-tree`), not OS directory enumeration or
-    // `git status`. On a case-insensitive/case-preserving filesystem (the default on Windows and
-    // macOS), a case-only rename is invisible to `git status` (core.ignorecase=true masks it) even
-    // though `git ls-tree` still reports the old, mismatched casing. Comparing against
-    // OS-enumerated directory entries would silently pass even when the tracked tree disagrees
-    // with the import paths - exactly the bug this script exists to catch.
     var startInfo = new ProcessStartInfo(ResolveExecutablePath("git"), "ls-tree -r HEAD --name-only")
     {
         WorkingDirectory = rootDirectory,

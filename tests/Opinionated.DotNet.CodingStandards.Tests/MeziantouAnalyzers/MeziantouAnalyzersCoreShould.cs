@@ -467,11 +467,6 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     public async Task RequireExplicitCaptureInRegex()
     {
         using var project = await CreateProjectBuilderAsync();
-        // MA0023 fires only when a RegexOptions argument is physically present and lacks
-        // ExplicitCapture/ECMAScript while the pattern has an unnamed capturing group "([a-z]+)".
-        // (No RegexOptions argument => the analyzer skips the report entirely, which is why the
-        // earlier "new Regex(\"(foo)bar\")" probe never fired.) Configured severity is suggestion
-        // => surfaces as SARIF "note".
         await project.AddFileAsync("Program.cs", """
             using System.Text.RegularExpressions;
             namespace test;
@@ -492,10 +487,6 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     public async Task ProhibitEnumerableContainsOnASet()
     {
         using var project = await CreateProjectBuilderAsync();
-        // Passing a comparer forces the LINQ Enumerable.Contains extension to be selected instead
-        // of HashSet<string>.Contains, so the set's own O(1) lookup (and its comparer) is bypassed
-        // and the call degrades to a linear scan. A bare set.Contains(value) binds to the instance
-        // method and correctly does NOT trigger the rule. System.Linq is an implicit using here.
         await project.AddFileAsync("Program.cs", """
             namespace test;
             public class C
@@ -516,10 +507,6 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     public async Task UseTypeofInsteadOfGetTypeOnSealedType()
     {
         using var project = await CreateProjectBuilderAsync();
-        // The receiver's static type must be sealed: only then can the virtual GetType() call be
-        // replaced by the compile-time typeof(SealedFoo). The same call on a non-sealed type does
-        // NOT trigger the rule, because it may legitimately return a derived type. Upstream ships
-        // MA0239 at suggestion, but this package enforces it at warning => surfaces as SARIF error.
         await project.AddFileAsync("Program.cs", """
             namespace test;
             public sealed class SealedFoo
@@ -542,10 +529,6 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     public async Task ProhibitBannedSyntax()
     {
         using var project = await CreateProjectBuilderAsync(additionalFiles: ["BannedSyntaxes.txt"]);
-        // MA0240 is enabled by default but inert until the project supplies a BannedSyntaxes.txt
-        // additional file, so the file IS the trigger. A bare SyntaxKind member name is the cheapest
-        // form of query (matched directly against the node kind, no XPath, no semantic model) — but
-        // it is case-sensitive, and a misspelling reports MA0241 instead of MA0240.
         await project.AddFileAsync("BannedSyntaxes.txt", "GotoStatement; Use structured control flow instead");
         await project.AddFileAsync("Program.cs", """
             namespace test;
@@ -571,10 +554,6 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     public async Task InvalidBannedSyntaxEntry()
     {
         using var project = await CreateProjectBuilderAsync(additionalFiles: ["BannedSyntaxes.txt"]);
-        // A single-name query must be an exact, case-sensitive SyntaxKind member. "GotoStatment" is a
-        // typo for "GotoStatement", so MA0240 cannot apply the line and MA0241 reports it against the
-        // BannedSyntaxes.txt line itself. No C# code needs to trigger anything here — the defect is in
-        // the additional file, so a minimal Program.cs is enough.
         await project.AddFileAsync("BannedSyntaxes.txt", "GotoStatment; Use structured control flow instead");
         await project.AddFileAsync("Program.cs", """
             namespace test;
@@ -591,11 +570,6 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     public async Task UseValueFactoryForConcurrentDictionary()
     {
         using var project = await CreateProjectBuilderAsync();
-        // GetOrAdd(key, value) evaluates the value eagerly even when the key is already present, so
-        // the analyzer reports only values that are NOT cheap: method calls, object creations,
-        // collection expressions, string concatenations, interpolated strings, indexers and awaits.
-        // "new List<int>()" is an object creation and so is firmly in the reported set; a bare local,
-        // constant, field or property is a deliberate false negative, so do not simplify the trigger.
         await project.AddFileAsync("Program.cs", """
             using System.Collections.Concurrent;
             namespace test;
@@ -617,9 +591,6 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     public async Task RequireEscapeSequenceForInvisibleCharacters()
     {
         using var project = await CreateProjectBuilderAsync();
-        // The raw tab is emitted through an interpolation hole so the generated file contains a real
-        // U+0009 inside the string literal while this test source itself stays free of invisible
-        // characters (MA0243 would otherwise fire on this repo's own code).
         await project.AddFileAsync("Program.cs", $$"""
             namespace test;
             public static class Greeter
@@ -639,8 +610,6 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     public async Task RequireDecimalLiteralInsteadOfFloatingPointConversion()
     {
         using var project = await CreateProjectBuilderAsync();
-        // Casting a double constant to decimal is MA0244 (write 1.5m instead); converting a
-        // non-constant floating-point value would be MA0245, so the operand must stay a literal.
         await project.AddFileAsync("Program.cs", """
             namespace test;
             public static class Prices
@@ -660,8 +629,6 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
     public async Task ReviewFloatingPointToDecimalConversion()
     {
         using var project = await CreateProjectBuilderAsync();
-        // Converting a non-constant floating-point value to decimal is MA0245; a constant operand
-        // would be MA0244 instead, so the value must come from a parameter.
         await project.AddFileAsync("Program.cs", """
             namespace test;
             public static class Converter

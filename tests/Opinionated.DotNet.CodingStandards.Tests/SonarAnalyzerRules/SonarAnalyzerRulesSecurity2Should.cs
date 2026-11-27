@@ -6,13 +6,13 @@ namespace Opinionated.DotNet.CodingStandards.Tests.SonarAnalyzerRules;
 public class SonarAnalyzerRulesSecurity2Should(PackageFixture fixture, ITestOutputHelper testOutputHelper)
     : CodingStandardsTestBase(fixture, testOutputHelper)
 {
+    private const string HotspotRulesOnlyFireWhenListedInSonarLintXml = "SonarLint.xml";
+
     [Fact]
     [RuleDoc("S5693", "Allowing requests with excessive content length is security-sensitive",
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-5693/")]
     public async Task WarnOnDisabledRequestSizeLimit()
     {
-        // S5693 is a Sonar security hotspot — it only fires when the rule is listed
-        // in a SonarLint.xml passed as an AdditionalFile (simulating Sonar Scanner mode).
         using var project = await CreateProjectBuilderAsync(
             packageReferences: [(Name: "Microsoft.AspNetCore.Mvc", Version: "2.3.10")],
             properties:
@@ -20,8 +20,8 @@ public class SonarAnalyzerRulesSecurity2Should(PackageFixture fixture, ITestOutp
                 (Name: "NuGetAudit", Value: "false"),
                 (Name: "NoWarn", Value: "NU1903;NU1902;CA1515;CA1822")
             ],
-            additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+            additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>
@@ -52,10 +52,8 @@ public class SonarAnalyzerRulesSecurity2Should(PackageFixture fixture, ITestOutp
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-5753/")]
     public async Task WarnOnDisabledRequestValidation()
     {
-        // S5753 is a Sonar security hotspot — it only fires when the rule is listed
-        // in a SonarLint.xml passed as an AdditionalFile (simulating Sonar Scanner mode).
-        using var project = await CreateProjectBuilderAsync(additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+        using var project = await CreateProjectBuilderAsync(additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>
@@ -100,10 +98,8 @@ public class SonarAnalyzerRulesSecurity2Should(PackageFixture fixture, ITestOutp
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-5766/")]
     public async Task WarnOnDeserializableClassWithoutValidation()
     {
-        // S5766 is a Sonar security hotspot — it only fires when the rule is listed
-        // in a SonarLint.xml passed as an AdditionalFile (simulating Sonar Scanner mode).
-        using var project = await CreateProjectBuilderAsync(additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+        using var project = await CreateProjectBuilderAsync(additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>
@@ -198,10 +194,8 @@ public class SonarAnalyzerRulesSecurity2Should(PackageFixture fixture, ITestOutp
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-6444/")]
     public async Task WarnOnRegexWithoutTimeout()
     {
-        // S6444 is a Sonar security hotspot — it only fires when the rule is listed
-        // in a SonarLint.xml passed as an AdditionalFile (simulating Sonar Scanner mode).
-        using var project = await CreateProjectBuilderAsync(additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+        using var project = await CreateProjectBuilderAsync(additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>
@@ -234,12 +228,10 @@ public class SonarAnalyzerRulesSecurity2Should(PackageFixture fixture, ITestOutp
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-6640/")]
     public async Task WarnOnUnsafeCodeBlock()
     {
-        // S6640 is a Sonar security hotspot — it only fires when the rule is listed
-        // in a SonarLint.xml passed as an AdditionalFile (simulating Sonar Scanner mode).
         using var project = await CreateProjectBuilderAsync(
             properties: [(Name: "AllowUnsafeBlocks", Value: "true")],
-            additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+            additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>

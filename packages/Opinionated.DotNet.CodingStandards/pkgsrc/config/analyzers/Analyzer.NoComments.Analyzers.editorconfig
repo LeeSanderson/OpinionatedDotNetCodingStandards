@@ -1,0 +1,23 @@
+# global_level must be higher than the NET Analyzer files
+is_global = true
+global_level = 0
+
+# NOC0001: Do not use single-line comments
+# Help link: https://github.com/LeeSanderson/NoComments.Analyzers/blob/main/docs/rules/NOC0001.md
+# Enabled: True, Severity: warning
+dotnet_diagnostic.NOC0001.severity = warning
+
+# NOC0002: Do not use multi-line comments
+# Help link: https://github.com/LeeSanderson/NoComments.Analyzers/blob/main/docs/rules/NOC0002.md
+# Enabled: True, Severity: warning
+dotnet_diagnostic.NOC0002.severity = warning
+
+# NOC0003: Do not use documentation comments
+# Help link: https://github.com/LeeSanderson/NoComments.Analyzers/blob/main/docs/rules/NOC0003.md
+# Enabled: True, Severity: warning
+dotnet_diagnostic.NOC0003.severity = warning
+
+# NOC0004: Do not use Razor comments
+# Help link: https://github.com/LeeSanderson/NoComments.Analyzers/blob/main/docs/rules/NOC0004.md
+# Enabled: True, Severity: warning
+dotnet_diagnostic.NOC0004.severity = warning

@@ -25,15 +25,22 @@ internal sealed class TemporaryDirectory : IDisposable
         File.WriteAllText(path, content);
     }
 
-    public void Dispose()
+    public void Dispose() => _ = this.TryDeleteBestEffortSinceOnlyTestsCreateIt();
+
+    private bool TryDeleteBestEffortSinceOnlyTestsCreateIt()
     {
         try
         {
             Directory.Delete(this.FullPath, recursive: true);
+            return true;
         }
-        catch
+        catch (IOException)
         {
-            // Code only used in tests, so it's not important if a folder cannot be deleted 
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 }

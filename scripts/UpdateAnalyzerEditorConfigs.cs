@@ -50,10 +50,8 @@ static async Task<(bool HasDrift, bool ExtractionFailed)> ProcessPackageAsync(An
 {
     var descriptors = DescriptorExtractor.Extract(package.DllPaths);
 
-    // Zero descriptors never means "this package has no rules" — it means the analyzer DLL failed
-    // to load (typically built against a newer Roslyn than this tool references). Rewriting on that
-    // basis would report every existing rule as stale, so refuse instead of writing.
-    if (descriptors.Count == 0)
+    var analyzerDllFailedToLoadSoRefuseToMarkEveryRuleStale = descriptors.Count == 0;
+    if (analyzerDllFailedToLoadSoRefuseToMarkEveryRuleStale)
     {
         await ReportExtractionFailureAsync(package);
         return (HasDrift: false, ExtractionFailed: true);

@@ -3,10 +3,6 @@ using CliWrap;
 
 namespace Opinionated.DotNet.CodingStandards.Tests.Helpers;
 
-/// <summary>
-/// Build the Coding Standards NuGet package once for all tests
-/// </summary>
-// ReSharper disable once ClassNeverInstantiated.Global
 public sealed class PackageFixture : IAsyncLifetime
 {
     private readonly TemporaryDirectory _packageDirectory = TemporaryDirectory.Create();
