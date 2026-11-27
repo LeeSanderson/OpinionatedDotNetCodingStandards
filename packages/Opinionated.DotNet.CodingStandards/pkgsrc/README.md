@@ -81,6 +81,91 @@ by setting the corresponding MSBuild property to `false` in your project file or
 | `BanUseOfTupleInFavourOfValueTupleApis` | `Tuple<T1, T2, ...>` | Use `(T1, T2)` value-tuple syntax instead |
 | `BanUseOfNewtonsoftJsonApis` | `Newtonsoft.Json` types | Prefer `System.Text.Json` |
 
+## No comments (NoComments.Analyzers)
+
+Comments are reported as warnings by default. We strongly recommend keeping these rules
+on, especially in codebases written largely by AI agents. Comments in such codebases tend
+to fail in four ways:
+
+- **Tautological comments** restate what the code already says, adding noise without
+  information.
+- **Stale comments** describe what the code used to do. The compiler never checks them, so
+  they drift out of date and mislead readers.
+- **Comments used as excuses for hacky code** justify a workaround in prose instead of
+  fixing it or making it explicit in names, types and tests.
+- **Detailed decision records** explain why a design was chosen. They belong in
+  Architecture Decision Records (ADRs) outside the code, not inline.
+
+Express intent through well-named methods, variables, types and tests instead.
+
+The four rules are:
+
+| Rule | What it reports |
+|------|-----------------|
+| [NOC0001](https://github.com/LeeSanderson/NoComments.Analyzers/blob/main/docs/rules/NOC0001.md) | Single-line comments (`//`) |
+| [NOC0002](https://github.com/LeeSanderson/NoComments.Analyzers/blob/main/docs/rules/NOC0002.md) | Multi-line comments (`/* */`) |
+| [NOC0003](https://github.com/LeeSanderson/NoComments.Analyzers/blob/main/docs/rules/NOC0003.md) | Documentation comments (`///`) |
+| [NOC0004](https://github.com/LeeSanderson/NoComments.Analyzers/blob/main/docs/rules/NOC0004.md) | Razor comments (`@* *@`) |
+
+`///` blocks are reported as NOC0003, not NOC0001, because this package turns on
+documentation-file generation (`GenerateDocumentationFile`). It stays on because IDE0005
+(unused `using` directives) needs it to run at build time, so don't turn it off to
+silence NOC0003.
+
+To remove all C# comments from an existing codebase in one step, apply the analyzer's
+code fix:
+
+```bash
+dotnet format analyzers --diagnostics NOC0001 NOC0002 NOC0003
+```
+
+### Downgrading to suggestions
+
+If you can't adopt the rules yet, this global analyzer config downgrades all four rules
+to suggestions. Comments then still show in the IDE, so you can remove them gradually,
+and the build behaves exactly as it did before these rules were added:
+
+```ini
+is_global = true
+global_level = 1
+
+dotnet_diagnostic.NOC0001.severity = suggestion
+dotnet_diagnostic.NOC0002.severity = suggestion
+dotnet_diagnostic.NOC0003.severity = suggestion
+dotnet_diagnostic.NOC0004.severity = suggestion
+```
+
+Save it as a file named `.globalconfig` in the project root (next to the `.csproj`), where
+the .NET SDK picks it up automatically. If you put it anywhere else, register it in your
+project file or a `Directory.Build.props`:
+
+```xml
+<ItemGroup>
+  <GlobalAnalyzerConfigFiles Include="path/to/NoComments.globalconfig" />
+</ItemGroup>
+```
+
+`global_level = 1` is higher than the level of the package's own config, so your
+severities win.
+
+> **Warning:** `.editorconfig` section severity (for example under `[*.cs]` or
+> `[*.razor]`) and `#pragma warning disable` do not work for NOC0004. Razor comments are
+> reported on the Razor file itself, which has no C# syntax tree, so only a global config
+> like the one above can change their severity.
+
+You can also set each rule separately in the same global config. For example, to keep
+single-line and multi-line comments as warnings but downgrade only documentation
+comments:
+
+```ini
+is_global = true
+global_level = 1
+
+dotnet_diagnostic.NOC0001.severity = warning
+dotnet_diagnostic.NOC0002.severity = warning
+dotnet_diagnostic.NOC0003.severity = suggestion
+```
+
 ## Style and naming conventions
 
 The following choices are configured via editorconfig and apply across the solution.
