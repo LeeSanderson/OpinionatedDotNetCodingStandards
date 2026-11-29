@@ -6,6 +6,10 @@ namespace Opinionated.DotNet.CodingStandards.Tests.CodeAnalysisRules;
 public class CodeAnalysisRulesPerformanceModernShould(PackageFixture fixture, ITestOutputHelper testOutputHelper)
     : CodingStandardsTestBase(fixture, testOutputHelper)
 {
+    private const string LangVersionBeforeParamsSpanOverloadsCaptureTheSingleTaskCall = "12";
+    private const string LoggingAbstractionsWithoutWhichTheLoggerAnalyzerBails = "Microsoft.Extensions.Logging.Abstractions";
+    private const string OrthogonalLoggerMessageDelegateRuleFiringOnTheSameCall = "CA1848";
+
     [Fact]
     [RuleDoc("CA1841", "Prefer Dictionary.Contains methods",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1841")]
@@ -558,20 +562,9 @@ public class CodeAnalysisRulesPerformanceModernShould(PackageFixture fixture, IT
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1873")]
     public async Task AvoidPotentiallyExpensiveLogging()
     {
-        // CA1873 ships at RuleLevel.IdeSuggestion and the package editorconfig pins
-        // dotnet_diagnostic.CA1873.severity = suggestion, so it surfaces as a SARIF "note"
-        // (TreatWarningsAsErrors only escalates warnings) -> assert HasNote, exactly like the
-        // adjacent suggestion-severity rules CA1871/CA1872/CA1874/CA1875.
-        // The analyzer (AvoidPotentiallyExpensiveCallWhenLoggingAnalyzer) bails in CompilationStart
-        // unless Microsoft.Extensions.Logging.ILogger resolves, so we add
-        // Microsoft.Extensions.Logging.Abstractions as a package reference (same pattern as the
-        // CA1727 test). It then fires on a logging call whose argument is an unguarded "expensive"
-        // operation (a method invocation here), not wrapped in an ILogger.IsEnabled check. CA1848
-        // (use LoggerMessage delegates) is an orthogonal rule that fires on the same call, so it is
-        // suppressed via NoWarn.
         using var project = await CreateProjectBuilderAsync(
-            properties: [(Name: "NoWarn", Value: "CA1848")],
-            packageReferences: [(Name: "Microsoft.Extensions.Logging.Abstractions", Version: "10.0.0")]);
+            properties: [(Name: "NoWarn", Value: OrthogonalLoggerMessageDelegateRuleFiringOnTheSameCall)],
+            packageReferences: [(Name: LoggingAbstractionsWithoutWhichTheLoggerAnalyzerBails, Version: "10.0.0")]);
         await project.AddFileAsync(
             "Program.cs",
             """
@@ -623,15 +616,7 @@ public class CodeAnalysisRulesPerformanceModernShould(PackageFixture fixture, IT
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1842")]
     public async Task ProhibitWhenAllWithSingleTask()
     {
-        // LangVersion 12 is required to trigger CA1842. The analyzer
-        // (DoNotUseWhenAllOrWaitAllWithSingleArgument) only fires when the bare single-task call
-        // binds to the params Task[]/Task<T>[] overload AND produces an *implicit* single-element
-        // array (IsSingleTaskArgument checks for an implicit IArrayCreationOperation). .NET 9 added
-        // `params ReadOnlySpan<Task>` overloads, and C# 13's "params collections" overload
-        // resolution prefers the span overload for a bare single-task argument — that call produces
-        // no implicit Task[] creation, so the analyzer never matches it. Pinning C# 12 disables
-        // params-span expansion, so the call binds to params Task[] and the rule fires.
-        using var project = await CreateProjectBuilderAsync(properties: [("LangVersion", "12")]);
+        using var project = await CreateProjectBuilderAsync(properties: [("LangVersion", LangVersionBeforeParamsSpanOverloadsCaptureTheSingleTaskCall)]);
         await project.AddFileAsync(
             "Program.cs",
             """
@@ -657,15 +642,7 @@ public class CodeAnalysisRulesPerformanceModernShould(PackageFixture fixture, IT
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1843")]
     public async Task ProhibitWaitAllWithSingleTask()
     {
-        // LangVersion 12 is required to trigger CA1843, the blocking WaitAll counterpart of CA1842.
-        // The shared analyzer (DoNotUseWhenAllOrWaitAllWithSingleArgument) only fires when the bare
-        // single-task call binds to the params Task[] overload AND produces an *implicit*
-        // single-element array (IsSingleTaskArgument checks for an implicit IArrayCreationOperation).
-        // .NET 9 added a `params ReadOnlySpan<Task>` overload, and C# 13's "params collections"
-        // overload resolution prefers the span overload for a bare single-task argument — that call
-        // produces no implicit Task[] creation, so the analyzer never matches it. Pinning C# 12
-        // disables params-span expansion, so the call binds to params Task[] and the rule fires.
-        using var project = await CreateProjectBuilderAsync(properties: [("LangVersion", "12")]);
+        using var project = await CreateProjectBuilderAsync(properties: [("LangVersion", LangVersionBeforeParamsSpanOverloadsCaptureTheSingleTaskCall)]);
         await project.AddFileAsync(
             "Program.cs",
             """
@@ -690,17 +667,8 @@ public class CodeAnalysisRulesPerformanceModernShould(PackageFixture fixture, IT
     [Fact]
     [RuleDoc("CA1845", "Use span-based 'string.Concat'",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1845")]
-    public async Task UseSpanBasedStringConcat()
+    public async Task UseSpanBasedStringConcatForPlusOperatorWithSubstringOperand()
     {
-        // CA1845 (UseSpanBasedStringConcat) registers only on OperationKind.Binary — the string
-        // `+` concatenation operator — and never on string.Concat(...) invocations. It reports the
-        // top-most concat when every operand is a string (or char literal), at least one operand is
-        // a Substring(int)/Substring(int, int) call, and a span-based string.Concat overload of the
-        // matching arity (2-4 spans) exists. The earlier "untestable" note blamed IDE0057
-        // subsumption, but that was a misdiagnosis: the old probe used a method call
-        // (a.AsSpan().SequenceEqual(b.Substring(1))) that the analyzer never inspects. A real `+`
-        // concat with a Substring operand fires error:CA1845 — IDE0057 still fires as a note at the
-        // Substring site but does not suppress CA1845.
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",
@@ -725,16 +693,8 @@ public class CodeAnalysisRulesPerformanceModernShould(PackageFixture fixture, IT
     [Fact]
     [RuleDoc("CA1846", "Prefer 'AsSpan' over 'Substring'",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1846")]
-    public async Task PreferAsSpanOverSubstring()
+    public async Task PreferAsSpanOverSubstringPassedToMethodWithSpanOverload()
     {
-        // CA1846 (PreferAsSpanOverSubstring) registers on OperationKind.Argument, not on the
-        // Substring(...).AsSpan() chain the earlier "untestable" probe asserted on (the analyzer
-        // never sees that chain as an argument substitution, so it could never fire). It fires when
-        // a Substring(int)/Substring(int, int) result is passed directly as an argument to a method
-        // that exposes another overload of the same arity/return type taking ReadOnlySpan<char> in
-        // that position. int.TryParse(string, out int) has an int.TryParse(ReadOnlySpan<char>, out int)
-        // overload, so the text.Substring(7) argument fires error:CA1846. IDE0057 still co-fires as a
-        // harmless note at the Substring site but does not suppress CA1846.
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",
@@ -759,15 +719,10 @@ public class CodeAnalysisRulesPerformanceModernShould(PackageFixture fixture, IT
     [Fact]
     [RuleDoc("CA1852", "Seal internal types",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1852")]
-    public async Task SealInternalTypes()
+    public async Task SealInternalTypesWhenFriendAssemblySuppressionIsIgnored()
     {
         using var project = await CreateProjectBuilderAsync();
 
-        // The package auto-injects [assembly: InternalsVisibleTo("<project>.Tests")] into every
-        // non-test project (see build/Opinionated.DotNet.CodingStandards.targets). CA1852 suppresses
-        // itself whenever the assembly exposes its internals to a friend assembly, because the friend
-        // could subclass the type. Opt back in via the documented
-        // dotnet_code_quality.CA1852.ignore_internalsvisibleto option so the rule fires here.
         await project.AddFileAsync(
             ".editorconfig",
             """
@@ -863,23 +818,8 @@ public class CodeAnalysisRulesPerformanceModernShould(PackageFixture fixture, IT
     [Fact]
     [RuleDoc("CA1870", "Use a cached 'SearchValues' instance",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1870")]
-    public async Task UseCachedSearchValuesInstance()
+    public async Task UseCachedSearchValuesForAtLeastSixConstantValuesPassedDirectly()
     {
-        // CA1870 (UseSearchValuesAnalyzer) fires when a constant set of search values is passed
-        // DIRECTLY to a span IndexOfAny/IndexOfAnyExcept/ContainsAny/LastIndexOfAny call — it nudges
-        // you to hoist the values into a cached `static readonly SearchValues<char>`. The earlier
-        // "untestable" note was a misdiagnosis on two counts:
-        //   1. The old probe passed `SearchValues.Create("aeiou")` INLINE. That is the rule's desired
-        //      end state, not the violation: the call binds to the IndexOfAny(ReadOnlySpan<char>,
-        //      SearchValues<char>) overload, which the analyzer deliberately excludes from its method
-        //      set (the values parameter must be ReadOnlySpan<T>, not SearchValues<T>), so it never
-        //      fires on an already-SearchValues argument.
-        //   2. The analyzer has a threshold: MinLengthWorthReplacing = 6 (fewer values already hit
-        //      dedicated vectorized overloads), so "aeiou" (5 chars) was below it regardless.
-        // Passing a 6+ char string literal directly to a span IndexOfAny binds to the
-        // MemoryExtensions.IndexOfAny(ReadOnlySpan<char>, ReadOnlySpan<char>) overload the analyzer
-        // detects, and fires error:CA1870 (RuleLevel.IdeSuggestion, promoted to warning by the
-        // package editorconfig + TreatWarningsAsErrors).
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",

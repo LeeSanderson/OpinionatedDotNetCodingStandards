@@ -655,22 +655,8 @@ public class CodeAnalysisRulesDesignShould(PackageFixture fixture, ITestOutputHe
     [Fact]
     [RuleDoc("CA1061", "Do not hide base class methods",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1061")]
-    public async Task ProhibitHidingBaseClassMethodsWithLessDerivedType()
+    public async Task ProhibitNonVirtualBaseMethodHiddenByOverloadWithLessDerivedParameter()
     {
-        // The old probe failed for two independent reasons, both confirmed against the analyzer
-        // source (DoNotHideBaseClassMethodsAnalyzer.GetMethodsHiddenByMethod):
-        //   1. It declared the base method 'virtual'. The analyzer filters base candidates with
-        //      '!(x.IsStatic || x.IsVirtual)', so a virtual base method can never be considered
-        //      hidden -> CA1061 is structurally impossible on that shape.
-        //   2. It marked the derived method 'new'. Because the parameter types differ, the C#
-        //      compiler treats the two methods as overloads (not same-signature hiding), so 'new'
-        //      is not required and CS0109 fires; under TreatWarningsAsErrors that preempts.
-        // The real violation: a NON-virtual base method and a derived overload whose parameter is
-        // LESS derived (base 'string' DerivesFrom derived 'object'), with matching name, return
-        // type, parameter count and parameter names. No 'new' is needed (and adding it would emit
-        // CS0109), and because the signatures differ the compiler emits neither CS0108 nor CS0109,
-        // so the analyzer runs cleanly. CA1061 is RuleLevel.IdeSuggestion but the package raises it
-        // to severity=warning, so it surfaces as an error under TreatWarningsAsErrors.
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",
@@ -688,17 +674,8 @@ public class CodeAnalysisRulesDesignShould(PackageFixture fixture, ITestOutputHe
     [Fact]
     [RuleDoc("CA1066", "Implement IEquatable when overriding Object.Equals",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1066")]
-    public async Task RequireIEquatableWhenOverridingObjectEquals()
+    public async Task RequireIEquatableWhenStructOverridesObjectEquals()
     {
-        // Root cause of the old probe's failure: CA1066 fires ONLY on a struct, never a class.
-        // EquatableAnalyzer.AnalyzeSymbol reports ImplementIEquatableDescriptor under the guard
-        // `overridesObjectEquals && !implementsEquatable && namedType.TypeKind == TypeKind.Struct`
-        // (the class direction is covered by the converse rule CA1067). The old probe used a
-        // `public class Point`, so the struct guard was never satisfied and CA1066 was absent
-        // from SARIF. CA1066's descriptor is also RuleLevel.Disabled (IsEnabledByDefault = false),
-        // but the package's editorconfig sets `dotnet_diagnostic.CA1066.severity = warning`, which
-        // re-enables it; the only remaining requirement is the correct (struct) receiver shape.
-        // TreatWarningsAsErrors promotes the warning to an error -> assert HasError.
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",
@@ -721,14 +698,8 @@ public class CodeAnalysisRulesDesignShould(PackageFixture fixture, ITestOutputHe
     [Fact]
     [RuleDoc("CA1016", "Mark assemblies with assembly version",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1016")]
-    public async Task RequireAssemblyVersionAttribute()
+    public async Task RequireAssemblyVersionAttributeOnceSdkNoLongerGeneratesIt()
     {
-        // CA1016 (MarkAssembliesWithAttributesDiagnosticAnalyzer) fires at compilation end when no
-        // System.Reflection.AssemblyVersionAttribute is present on the assembly. The SDK normally
-        // auto-injects [assembly: AssemblyVersion] (GenerateAssemblyInfo=true by default), which
-        // suppresses the rule; setting GenerateAssemblyInfo=false removes that attribute so the
-        // assembly has no version attribute and CA1016 is reported. The package raises CA1016 to
-        // severity=warning, so it surfaces as a SARIF error under TreatWarningsAsErrors.
         using var project = await CreateProjectBuilderAsync(properties:
         [
             (Name: "GenerateAssemblyInfo", Value: "false"),

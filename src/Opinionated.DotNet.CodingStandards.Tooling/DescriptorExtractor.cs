@@ -13,27 +13,7 @@ public static class DescriptorExtractor
         var descriptors = new List<RuleDescriptor>();
         var loader = new SimpleAnalyzerAssemblyLoader(paths);
 
-        // Pre-load all DLLs so that inter-DLL dependencies (e.g. CSharp.NetAnalyzers →
-        // NetAnalyzers) resolve when GetAnalyzers() is called later.
-        foreach (var path in paths)
-        {
-            try
-            {
-                loader.LoadFromPath(path);
-            }
-            catch (BadImageFormatException)
-            {
-                // Best-effort; dependency may not need all DLLs
-            }
-            catch (FileLoadException)
-            {
-                // Best-effort; dependency may not need all DLLs
-            }
-            catch (IOException)
-            {
-                // Best-effort; dependency may not need all DLLs
-            }
-        }
+        PreloadAllSoCrossDllDependenciesResolve(loader, paths);
 
         foreach (var dllPath in paths)
         {
@@ -41,6 +21,35 @@ public static class DescriptorExtractor
         }
 
         return descriptors;
+    }
+
+    private static void PreloadAllSoCrossDllDependenciesResolve(IAnalyzerAssemblyLoader loader, IEnumerable<string> paths)
+    {
+        foreach (var path in paths)
+        {
+            _ = TryPreloadBestEffort(loader, path);
+        }
+    }
+
+    private static bool TryPreloadBestEffort(IAnalyzerAssemblyLoader loader, string path)
+    {
+        try
+        {
+            loader.LoadFromPath(path);
+            return true;
+        }
+        catch (BadImageFormatException)
+        {
+            return false;
+        }
+        catch (FileLoadException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
     }
 
     private static void CollectFromDll(
@@ -52,24 +61,34 @@ public static class DescriptorExtractor
         var reference = new AnalyzerFileReference(dllPath, loader);
         reference.AnalyzerLoadFailed += (_, _) => { };
 
+        _ = TryCollectSkippingAnalyzersThatFailToLoad(reference, seen, descriptors);
+    }
+
+    private static bool TryCollectSkippingAnalyzersThatFailToLoad(
+        AnalyzerFileReference reference,
+        ISet<string> seen,
+        ICollection<RuleDescriptor> descriptors)
+    {
         try
         {
             foreach (var analyzer in reference.GetAnalyzers(LanguageNames.CSharp))
             {
                 CollectFromAnalyzer(analyzer, seen, descriptors);
             }
+
+            return true;
         }
         catch (BadImageFormatException)
         {
-            // Skip DLLs or analyzers that fail to load or instantiate
+            return false;
         }
         catch (ReflectionTypeLoadException)
         {
-            // Skip DLLs or analyzers that fail to load or instantiate
+            return false;
         }
         catch (InvalidOperationException)
         {
-            // Skip DLLs or analyzers that fail to load or instantiate
+            return false;
         }
     }
 
@@ -105,27 +124,21 @@ public static class DescriptorExtractor
 
     private sealed class SimpleAnalyzerAssemblyLoader : IAnalyzerAssemblyLoader
     {
-        // Index: assembly simple name (OrdinalIgnoreCase) → full path of the DLL.
-        // Pre-populated from all DLL paths passed to Extract so that inter-DLL dependencies
-        // (e.g. Microsoft.CodeAnalysis.CSharp.NetAnalyzers → Microsoft.CodeAnalysis.NetAnalyzers)
-        // resolve even when the dependency lives in a sibling directory.
-        private readonly Dictionary<string, string> _knownPaths;
+        private readonly Dictionary<string, string> _dllPathBySimpleAssemblyName;
 
         public SimpleAnalyzerAssemblyLoader(IEnumerable<string> dllPaths)
         {
-            _knownPaths = dllPaths
+            _dllPathBySimpleAssemblyName = dllPaths
                 .GroupBy(p => Path.GetFileNameWithoutExtension(p), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
-            // LoadFrom only probes the DLL's own directory for dependencies; hook the resolve
-            // event so cross-directory dependencies (platform-neutral → language-specific) work.
-            AppDomain.CurrentDomain.AssemblyResolve += ResolveAssembly;
+            AppDomain.CurrentDomain.AssemblyResolve += ResolveDependencyFromSiblingDirectory;
         }
 
-        private Assembly? ResolveAssembly(object? sender, ResolveEventArgs args)
+        private Assembly? ResolveDependencyFromSiblingDirectory(object? sender, ResolveEventArgs args)
         {
             var simpleName = new AssemblyName(args.Name).Name;
-            if (simpleName is not null && _knownPaths.TryGetValue(simpleName, out var path))
+            if (simpleName is not null && _dllPathBySimpleAssemblyName.TryGetValue(simpleName, out var path))
             {
                 return Assembly.LoadFrom(path);
             }
@@ -136,7 +149,7 @@ public static class DescriptorExtractor
         public void AddDependencyLocation(string fullPath)
         {
             var name = Path.GetFileNameWithoutExtension(fullPath);
-            _knownPaths.TryAdd(name, fullPath);
+            _dllPathBySimpleAssemblyName.TryAdd(name, fullPath);
         }
 
         public Assembly LoadFromPath(string fullPath) => Assembly.LoadFrom(fullPath);

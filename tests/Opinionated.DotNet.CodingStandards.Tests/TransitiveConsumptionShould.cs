@@ -7,11 +7,8 @@ public class TransitiveConsumptionShould(PackageFixture fixture, ITestOutputHelp
     : CodingStandardsTestBase(fixture, testOutputHelper)
 {
     [Fact]
-    public async Task EnforceRulesInProjectReferencingPackageIndirectly()
+    public async Task EnforceRulesViaBuildTransitiveInAppThatOnlyProjectReferencesALibraryUsingThePackage()
     {
-        // Library project directly references the coding-standards package.
-        // App project only has a ProjectReference to the library — no direct package ref.
-        // The buildTransitive assets must flow from the package → lib → app.
         using var project = new ProjectBuilder(Fixture, TestOutputHelper);
 
         await project.AddFileAsync("lib/lib.csproj",
@@ -28,7 +25,7 @@ public class TransitiveConsumptionShould(PackageFixture fixture, ITestOutputHelp
             </Project>
             """);
 
-        await project.AddFileAsync("lib/Lib.cs", "// placeholder\r\n");
+        await project.AddFileAsync("lib/Lib.cs", string.Empty);
 
         await project.AddFileAsync("test.csproj",
             """

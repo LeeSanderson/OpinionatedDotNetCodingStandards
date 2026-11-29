@@ -1,13 +1,13 @@
 ---
 name: update-nuget-packages
-description: Check NuGet packages for newer versions. For the five owned analyzer packages, autonomously drive the entire release end-to-end — PRD and issues, /implementation, cleanup, changelog, PR with auto-merge, tag, and a published NuGet release. For any other package (e.g. xunit, Shouldly, CliWrap, Microsoft.NET.Test.Sdk), take a lightweight path instead — update the version reference, build, test, and commit directly, with no PRD or release. Use when the user wants to bump NuGet dependencies (analyzer or not) or asks "are there any NuGet updates?".
+description: Check NuGet packages for newer versions. For the six owned analyzer packages, autonomously drive the entire release end-to-end — PRD and issues, /implementation, cleanup, changelog, PR with auto-merge, tag, and a published NuGet release. For any other package (e.g. xunit, Shouldly, CliWrap, Microsoft.NET.Test.Sdk), take a lightweight path instead — update the version reference, build, test, and commit directly, with no PRD or release. Use when the user wants to bump NuGet dependencies (analyzer or not) or asks "are there any NuGet updates?".
 ---
 
 # Update NuGet Packages
 
 This skill has two paths — see "Choosing a path" immediately below before doing anything else.
 
-**PATH = full** — for the five analyzer packages this skill fully owns. Check them for new
+**PATH = full** — for the six analyzer packages this skill fully owns. Check them for new
 versions and, if any are found, run the whole release lifecycle autonomously: apply the version
 bump, regenerate editorconfigs, write a PRD and per-rule issues, implement them via
 `/implementation`, clean up, update the changelog, open a PR, merge it once it's green, and cut +
@@ -20,13 +20,14 @@ changelog, no release. See "Lightweight path" near the end of this document.
 
 ## Choosing a path
 
-- **PATH = "full"** when the package(s) this invocation is about include any of the five owned
+- **PATH = "full"** when the package(s) this invocation is about include any of the six owned
   analyzer packages — `Meziantou.Analyzer`, `Microsoft.CodeAnalysis.BannedApiAnalyzers`,
-  `Microsoft.CodeAnalysis.NetAnalyzers`, `SonarAnalyzer.CSharp`, `StyleCop.Analyzers`. This is
+  `Microsoft.CodeAnalysis.NetAnalyzers`, `NoComments.Analyzers`, `SonarAnalyzer.CSharp`,
+  `StyleCop.Analyzers`. This is
   also the default when the skill is invoked generically with no specific package named (e.g.
-  "are there any NuGet updates?") — steps 1–12 below check exactly these five packages.
+  "are there any NuGet updates?") — steps 1–12 below check exactly these six packages.
 - **PATH = "lightweight"** only when every package this invocation is about is outside that list
-  of five — whether the invocation names one specific non-analyzer package directly (e.g. "bump
+  of six — whether the invocation names one specific non-analyzer package directly (e.g. "bump
   CliWrap to the latest version", or a package flagged by the dependency-check workflow's
   tracking issue) or several non-analyzer packages at once.
 - If the invocation mixes at least one owned analyzer package with one or more non-analyzer
@@ -41,12 +42,12 @@ changelog, no release. See "Lightweight path" near the end of this document.
 > bumps to a later invocation and still merge: the PR sits red until every package is current.
 >
 > Resolve it by scope, not by path. On a full-path run, **every** outdated package gets bumped on
-> the same branch, but only the five owned analyzer packages get the PRD/issue/changelog treatment:
+> the same branch, but only the six owned analyzer packages get the PRD/issue/changelog treatment:
 >
 > | | Bumped on the PRD branch? | Gets PRD + per-rule issues? | Gets a CHANGELOG entry? |
 > |---|---|---|---|
 > | Owned analyzer package | yes | yes | yes |
-> | Any other outdated package | **yes — CI requires it** | no | no — it is not a dependency of the published package (the `.nuspec` lists only the five analyzers) |
+> | Any other outdated package | **yes — CI requires it** | no | no — it is not a dependency of the published package (the `.nuspec` lists only the six analyzers) |
 >
 > A *lightweight* invocation is still the right path when no analyzer package is involved at all;
 > it just cannot be used to postpone a non-analyzer bump that is blocking a full-path PR.
@@ -100,11 +101,12 @@ When `EXTEND_MODE` is true, steps 3 and 8 behave differently (detailed below). S
 
 ## 1. Read current versions
 
-Read `Directory.Packages.props` to capture the current versions of all five analyzer packages:
+Read `Directory.Packages.props` to capture the current versions of all six analyzer packages:
 
 - `Meziantou.Analyzer`
 - `Microsoft.CodeAnalysis.BannedApiAnalyzers`
 - `Microsoft.CodeAnalysis.NetAnalyzers`
+- `NoComments.Analyzers`
 - `SonarAnalyzer.CSharp`
 - `StyleCop.Analyzers`
 
@@ -118,7 +120,7 @@ GET https://api.nuget.org/v3-flatcontainer/{package-id-lowercased}/index.json
 
 Parse the `versions` array. Strategy per package:
 
-For **all five** packages, select the highest version that has no pre-release suffix (no `-` in
+For **all six** packages, select the highest version that has no pre-release suffix (no `-` in
 the version string). Never move a package onto a pre-release build.
 
 This includes `StyleCop.Analyzers`. It used to ship only betas, so this package once tracked its
@@ -207,7 +209,7 @@ Select-String -Path *.csproj -Pattern '<PackageId>' -Recurse
 ```
 
 Change that one attribute and nothing else — **do not** touch the `.nuspec` for these. The
-`.nuspec` declares the published package's dependencies, and it lists only the five analyzers; a
+`.nuspec` declares the published package's dependencies, and it lists only the six analyzers; a
 test-only package like `xunit.v3` does not belong there, and adding it would fail
 `CheckNugetDependenciesMatchProps.cs` in step 6. If a package turns up in more than one place, stop
 and report the inconsistency rather than guessing which to change.
@@ -291,7 +293,7 @@ the test suite.
 
 ## Solution
 
-Update the five analyzer package versions in `Directory.Packages.props` and `.nuspec`,
+Update the six analyzer package versions in `Directory.Packages.props` and `.nuspec`,
 regenerate all analyzer editorconfigs, and add test coverage for each newly-discovered rule.
 
 ## Updated Packages
@@ -751,7 +753,7 @@ Path taken: full (analyzer pipeline)
    dotnet tool restore
    dotnet tool run dotnet-outdated Opinionated.DotNet.CodingStandards.slnx
    ```
-   If that listing includes **any of the five owned analyzer packages**, this is not a lightweight
+   If that listing includes **any of the six owned analyzer packages**, this is not a lightweight
    run — go back to "Choosing a path" and take the full pipeline for those.
 
 2. **Locate its single version reference.** Check `Directory.Packages.props` first — most package
@@ -792,7 +794,7 @@ Path taken: full (analyzer pipeline)
    The first command is what CI runs; it must print `No outdated dependencies were detected`. If it
    still reports something, that package needs bumping too before this branch can ever merge —
    bump it here if it is a non-analyzer package, or switch to the full pipeline if it is one of the
-   five.
+   six.
    Both must be clean. If either fails, do **not** commit — report the failure and stop. Never
    suppress or work around a new failure just to force the bump through; a quick bump must never
    regress the solution.
@@ -817,7 +819,7 @@ Path taken: full (analyzer pipeline)
 
 ## Rules
 
-- **Any bump touching one of the five owned analyzer packages always uses the full pipeline
+- **Any bump touching one of the six owned analyzer packages always uses the full pipeline
   (steps 0–12) — never the lightweight shortcut**, even if the same request also mentions
   non-analyzer packages. The lightweight path is reserved for runs where **no** analyzer package is
   involved at all — it is not a way to split non-analyzer packages out of a full-path run, which
@@ -829,7 +831,7 @@ Path taken: full (analyzer pipeline)
   every outdated package is bumped on the PRD branch, not deferred to a later invocation. Scope is
   controlled by what each package *gets* (PRD, issues, changelog) — see the table in "Choosing a
   path" — never by leaving it un-bumped.
-- Only the five owned analyzer packages ever appear in the `.nuspec`. Never add a non-analyzer
+- Only the six owned analyzer packages ever appear in the `.nuspec`. Never add a non-analyzer
   package to it, however it was bumped; `CheckNugetDependenciesMatchProps.cs` enforces this.
 - A package that is not a dependency of the published package gets **no CHANGELOG entry**. The
   changelog is consumer-facing and describes the shipped rule set.

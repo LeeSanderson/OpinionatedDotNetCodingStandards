@@ -238,13 +238,10 @@ public static class RuleReferenceGenerator
                 {
                     description = text[(id.Length + 1)..].Trim();
                 }
-                else if (text.StartsWith("Help link:", StringComparison.Ordinal))
+
+                if (text.StartsWith("Help link:", StringComparison.Ordinal))
                 {
                     helpLink = text["Help link:".Length..].Trim();
-                }
-                else
-                {
-                    // Other comment lines (e.g. "Enabled:" metadata) are not extracted
                 }
             }
 

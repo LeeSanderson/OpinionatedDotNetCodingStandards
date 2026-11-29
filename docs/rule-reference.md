@@ -484,6 +484,15 @@ Rules set to `none` or `silent` are omitted.
 | `CA5404` | Do not disable token validation checks | warning | [docs](https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca5404) |
 | `CA5405` | Do not always skip token validation in delegates | warning | [docs](https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca5405) |
 
+## NoComments.Analyzers
+
+| Rule ID | Description | Severity | Help |
+|---------|-------------|----------|------|
+| `NOC0001` | Do not use single-line comments | warning | [docs](https://github.com/LeeSanderson/NoComments.Analyzers/blob/main/docs/rules/NOC0001.md) |
+| `NOC0002` | Do not use multi-line comments | warning | [docs](https://github.com/LeeSanderson/NoComments.Analyzers/blob/main/docs/rules/NOC0002.md) |
+| `NOC0003` | Do not use documentation comments | warning | [docs](https://github.com/LeeSanderson/NoComments.Analyzers/blob/main/docs/rules/NOC0003.md) |
+| `NOC0004` | Do not use Razor comments | warning | [docs](https://github.com/LeeSanderson/NoComments.Analyzers/blob/main/docs/rules/NOC0004.md) |
+
 ## SonarCSharp
 
 | Rule ID | Description | Severity | Help |

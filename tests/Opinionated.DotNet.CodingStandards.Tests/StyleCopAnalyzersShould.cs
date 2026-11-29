@@ -13,7 +13,6 @@ public class StyleCopAnalyzersShould(PackageFixture fixture, ITestOutputHelper t
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync("sample.cs", "class Program { static int Main() => 0; }");
-        // File is named WrongName.cs but the first type is RightName — SA1649 fires.
         await project.AddFileAsync("WrongName.cs", "public class RightName { }");
         var buildOutput = await project.BuildAndGetOutputAsync();
 
@@ -26,7 +25,6 @@ public class StyleCopAnalyzersShould(PackageFixture fixture, ITestOutputHelper t
     public async Task RequireConsistentConditionalExpressionFormatting()
     {
         using var project = await CreateProjectBuilderAsync();
-        // '?' and ':' trail their lines instead of leading indented lines — SA1143 fires.
         await project.AddFileAsync("Program.cs", """
             namespace test;
 
@@ -51,7 +49,6 @@ public class StyleCopAnalyzersShould(PackageFixture fixture, ITestOutputHelper t
     public async Task RequireParameterNamesToMatchInheritedNames()
     {
         using var project = await CreateProjectBuilderAsync();
-        // The override renames 'sound' to 'noise' — SA1315 fires (CA1725 also fires; not asserted here).
         await project.AddFileAsync("Program.cs", """
             namespace test;
 
@@ -81,7 +78,6 @@ public class StyleCopAnalyzersShould(PackageFixture fixture, ITestOutputHelper t
     public async Task RequireLatinLettersInIdentifiers()
     {
         using var project = await CreateProjectBuilderAsync();
-        // The local is named with a Greek alpha (emitted via escape to keep this file ASCII) — SA1317 fires.
         await project.AddFileAsync("Program.cs", $$"""
             namespace test;
 
@@ -105,7 +101,6 @@ public class StyleCopAnalyzersShould(PackageFixture fixture, ITestOutputHelper t
     public async Task RequireSummaryOnOnlyOnePartialDeclaration()
     {
         using var project = await CreateProjectBuilderAsync();
-        // Both partial declarations of Program carry a <summary> — SA1653 fires.
         await project.AddFileAsync("Program.cs", """
             namespace test;
 
@@ -139,7 +134,6 @@ public class StyleCopAnalyzersShould(PackageFixture fixture, ITestOutputHelper t
     public async Task RequireEncodedGenericBracketsInDocumentation()
     {
         using var project = await CreateProjectBuilderAsync();
-        // The cref uses escaped angle brackets (&lt;T&gt;) instead of braces ({T}) — SA1654 fires.
         await project.AddFileAsync("Program.cs", """
             namespace test;
 
@@ -165,9 +159,9 @@ public class StyleCopAnalyzersShould(PackageFixture fixture, ITestOutputHelper t
         HelpLink = "https://github.com/DotNetAnalyzers/StyleCopAnalyzers/blob/master/documentation/SX1412.md")]
     public async Task RequireUtf8WithoutByteOrderMark()
     {
+        const string utf8ByteOrderMark = "\uFEFF";
         using var project = await CreateProjectBuilderAsync();
-        // A leading U+FEFF (kept as an ASCII escape) is written as the EF BB BF BOM bytes — SX1412 fires.
-        await project.AddFileAsync("Program.cs", "\uFEFF" + """
+        await project.AddFileAsync("Program.cs", utf8ByteOrderMark + """
             namespace test;
             public static class Program { public static int Main() => 0; }
             """);

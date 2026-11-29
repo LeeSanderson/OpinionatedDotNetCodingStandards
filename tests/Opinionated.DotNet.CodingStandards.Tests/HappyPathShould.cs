@@ -15,4 +15,17 @@ public class HappyPathShould(PackageFixture fixture, ITestOutputHelper testOutpu
 
         buildOutput.AllResults().ShouldBeEmpty();
     }
+
+    [Fact]
+    public async Task CompileRazorComponentWhenUsingRazorSdk()
+    {
+        using var project = await CreateProjectBuilderAsync(
+            packageReferences: [("Microsoft.AspNetCore.Components.Web", "10.0.0")],
+            sdk: "Microsoft.NET.Sdk.Razor");
+        await project.AddFileAsync("Program.cs", "return;\r\n");
+        await project.AddFileAsync("Hello.razor", "<p>Hello</p>\r\n");
+        var buildOutput = await project.BuildAndGetOutputAsync();
+
+        buildOutput.HasError().ShouldBeFalse();
+    }
 }

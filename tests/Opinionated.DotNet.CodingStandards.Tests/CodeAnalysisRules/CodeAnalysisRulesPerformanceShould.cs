@@ -299,16 +299,9 @@ public class CodeAnalysisRulesPerformanceShould(PackageFixture fixture, ITestOut
     [Fact]
     [RuleDoc("CA1828", "Do not use CountAsync() or LongCountAsync() when AnyAsync() can be used",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1828")]
-    public async Task RequireAnyAsyncOverCountAsync()
+    public async Task RequireAnyAsyncOverCountAsyncUsingQueryableExtensionsStubMatchedByMetadataName()
     {
         using var project = await CreateProjectBuilderAsync();
-        // CA1828 (UseCountProperlyAnalyzer) resolves the async-count type purely by metadata name
-        // via GetOrCreateTypeByMetadataName("System.Data.Entity.QueryableExtensions") /
-        // ("Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions"); no real EF Core
-        // assembly is required. Declaring a stub QueryableExtensions with CountAsync/AnyAsync on
-        // IQueryable<T> (exactly as the analyzer's own unit tests do) makes the type resolve, so
-        // an awaited CountAsync() compared to a literal (here `== 0`) fires CA1828. The earlier
-        // "needs the full EF Core package" note was a wrong probe.
         await project.AddFileAsync(
             "Program.cs",
             """
@@ -625,23 +618,9 @@ public class CodeAnalysisRulesPerformanceShould(PackageFixture fixture, ITestOut
     [Fact]
     [RuleDoc("CA1802", "Use literals where appropriate",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1802")]
-    public async Task UseLiteralsForStaticReadonlyConstantFields()
+    public async Task UseLiteralsForNonExternallyVisibleStaticReadonlyConstantFields()
     {
         using var project = await CreateProjectBuilderAsync();
-        // CA1802 (UseLiteralsWhereAppropriateAnalyzer) registers on OperationKind.FieldInitializer
-        // and reports a static readonly field whose initializer is a compile-time constant (it
-        // should be const). The earlier "untestable" note was a misdiagnosis caused entirely by
-        // field VISIBILITY. The analyzer's source filters with
-        //   MatchesConfiguredVisibility(..., defaultRequiredVisibility:
-        //       SymbolVisibilityGroup.Internal | SymbolVisibilityGroup.Private)
-        // i.e. by default it ONLY flags non-externally-visible fields and explicitly EXCLUDES
-        // public/externally-visible ones (because const-converting a public member is a binary-
-        // breaking change). The old probe used PUBLIC static readonly fields in a public class, so
-        // every candidate was filtered out and SARIF was empty. A private static readonly field
-        // (here, `x`) initialized with the int literal 3 matches the default visibility + Static
-        // modifier filter and fires error:CA1802. (Note the MS Learn
-        // "only looks at externally visible" prose is stale/incorrect; the analyzer source is
-        // authoritative.)
         await project.AddFileAsync(
             "Program.cs",
             """
@@ -661,7 +640,7 @@ public class CodeAnalysisRulesPerformanceShould(PackageFixture fixture, ITestOut
     [Fact]
     [RuleDoc("CA1824", "Mark assemblies with NeutralResourcesLanguageAttribute",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1824")]
-    public async Task RequireNeutralResourcesLanguageAttribute()
+    public async Task RequireNeutralResourcesLanguageAttributeWhenGeneratedResourceDesignerFileExists()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -673,9 +652,6 @@ public class CodeAnalysisRulesPerformanceShould(PackageFixture fixture, ITestOut
                 public static int Main() => 0;
             }
             """);
-        // A *.Designer.cs file carrying [GeneratedCode("...StronglyTypedResourceBuilder...", ...)]
-        // is what CA1824 treats as an embedded resource; with no [NeutralResourcesLanguage]
-        // assembly attribute present, the rule reports at compilation end.
         await project.AddFileAsync(
             "Resources.Designer.cs",
             """

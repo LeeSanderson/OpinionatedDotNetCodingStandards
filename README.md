@@ -1,6 +1,6 @@
 # Opinionated DotNet CodingStandards
 
-A NuGet development-dependency package that bundles five Roslyn analyzer packages
+A NuGet development-dependency package that bundles six Roslyn analyzer packages
 together with a curated set of editorconfig rules, MSBuild props, and targets so
 every project that references it gets consistent code-quality enforcement out of the
 box.
@@ -16,6 +16,7 @@ box.
 |---------|---------|---------|
 | [Meziantou.Analyzer](https://github.com/meziantou/Meziantou.Analyzer) | Best-practice and correctness rules | MIT |
 | [Microsoft.CodeAnalysis.BannedApiAnalyzers](https://github.com/dotnet/roslyn-analyzers) | Banned-API enforcement | MIT |
+| [NoComments.Analyzers](https://github.com/LeeSanderson/NoComments.Analyzers) | Reports code comments in C# and Razor files | MIT |
 | [Microsoft.CodeAnalysis.NetAnalyzers](https://learn.microsoft.com/dotnet/fundamentals/code-analysis/overview) | .NET platform quality rules | MIT |
 | [SonarAnalyzer.CSharp](https://github.com/SonarSource/sonar-dotnet) | Complexity metrics and maintainability rules | LGPL-3.0 |
 | [StyleCop.Analyzers](https://github.com/DotNetAnalyzers/StyleCopAnalyzers) | Style and naming conventions | MIT |

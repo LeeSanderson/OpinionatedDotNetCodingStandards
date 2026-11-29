@@ -4,13 +4,11 @@ namespace Opinionated.DotNet.CodingStandards.Tests;
 
 public class AnalyzerResolverShould
 {
-    private static readonly Version Roslyn56 = new(5, 6);
+    private static readonly Version ToolingRoslynThatCannotLoadTheRoslyn59Build = new(5, 6);
 
     [Fact]
     public void SelectHighestRoslynFolderThatIsLoadable()
     {
-        // Meziantou.Analyzer 3.0.177 ships roslyn4.8 … roslyn5.9. A tool referencing Roslyn 5.6
-        // cannot load the 5.9 build, so 5.6 is the highest usable folder.
         List<string> candidates =
         [
             "analyzers/dotnet/roslyn4.8/cs/Meziantou.Analyzer.dll",
@@ -19,7 +17,7 @@ public class AnalyzerResolverShould
             "analyzers/dotnet/roslyn5.9/cs/Meziantou.Analyzer.dll",
         ];
 
-        var selected = AnalyzerResolver.SelectBestRoslynVersion(candidates, Roslyn56);
+        var selected = AnalyzerResolver.SelectBestRoslynVersion(candidates, ToolingRoslynThatCannotLoadTheRoslyn59Build);
 
         selected.ShouldBe(["analyzers/dotnet/roslyn5.6/cs/Meziantou.Analyzer.dll"]);
     }
@@ -34,7 +32,7 @@ public class AnalyzerResolverShould
             "analyzers/dotnet/roslyn5.9/cs/Meziantou.Analyzer.dll",
         ];
 
-        var selected = AnalyzerResolver.SelectBestRoslynVersion(candidates, Roslyn56);
+        var selected = AnalyzerResolver.SelectBestRoslynVersion(candidates, ToolingRoslynThatCannotLoadTheRoslyn59Build);
 
         selected.ShouldBe([
             "analyzers/dotnet/roslyn5.6/cs/Meziantou.Analyzer.dll",
@@ -51,7 +49,7 @@ public class AnalyzerResolverShould
             "analyzers/dotnet/roslyn6.0/cs/Meziantou.Analyzer.dll",
         ];
 
-        var selected = AnalyzerResolver.SelectBestRoslynVersion(candidates, Roslyn56);
+        var selected = AnalyzerResolver.SelectBestRoslynVersion(candidates, ToolingRoslynThatCannotLoadTheRoslyn59Build);
 
         selected.ShouldBe(["analyzers/dotnet/roslyn5.9/cs/Meziantou.Analyzer.dll"]);
     }
@@ -59,7 +57,6 @@ public class AnalyzerResolverShould
     [Fact]
     public void CompareRoslynFolderVersionsNumericallyNotLexically()
     {
-        // "roslyn4.14" > "roslyn4.8" numerically, but sorts lower as a string.
         List<string> candidates =
         [
             "analyzers/dotnet/roslyn4.8/cs/Meziantou.Analyzer.dll",
@@ -82,7 +79,7 @@ public class AnalyzerResolverShould
             "analyzers/dotnet/roslyn5.9/cs/Meziantou.Analyzer.dll",
         ];
 
-        var selected = AnalyzerResolver.SelectBestRoslynVersion(candidates, Roslyn56);
+        var selected = AnalyzerResolver.SelectBestRoslynVersion(candidates, ToolingRoslynThatCannotLoadTheRoslyn59Build);
 
         selected.ShouldBe([
             "analyzers/SonarAnalyzer.CSharp.dll",
@@ -100,7 +97,7 @@ public class AnalyzerResolverShould
             "analyzers/dotnet/cs/Microsoft.CodeAnalysis.NetAnalyzers.dll",
         ];
 
-        var selected = AnalyzerResolver.SelectBestRoslynVersion(candidates, Roslyn56);
+        var selected = AnalyzerResolver.SelectBestRoslynVersion(candidates, ToolingRoslynThatCannotLoadTheRoslyn59Build);
 
         selected.ShouldBe(candidates, ignoreOrder: true);
     }

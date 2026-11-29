@@ -6,15 +6,18 @@ namespace Opinionated.DotNet.CodingStandards.Tests.SonarAnalyzerRules;
 public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutputHelper testOutputHelper)
     : CodingStandardsTestBase(fixture, testOutputHelper)
 {
+    private const string HotspotRulesOnlyFireWhenListedInSonarLintXml = "SonarLint.xml";
+    private const string StandalonePackageThatShipsCookieOptions = "Microsoft.AspNetCore.Http";
+    private const string StandalonePackageThatShipsCorsPolicyBuilder = "Microsoft.AspNetCore.Cors";
+    private const string LastStandaloneAspNetCorePackageVersionBeforeSharedFrameworkOnly = "2.3.10";
+
     [Fact]
     [RuleDoc("S1313", "Using hardcoded IP addresses is security-sensitive",
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-1313/")]
     public async Task WarnOnHardcodedIpAddress()
     {
-        // S1313 is a Sonar security hotspot — it only fires when the rule is listed
-        // in a SonarLint.xml passed as an AdditionalFile (simulating Sonar Scanner mode).
-        using var project = await CreateProjectBuilderAsync(additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+        using var project = await CreateProjectBuilderAsync(additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>
@@ -64,13 +67,10 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-2092/")]
     public async Task WarnOnCookieWithoutSecureFlag()
     {
-        // S2092 is a Sonar security hotspot — it only fires when the rule is listed
-        // in a SonarLint.xml passed as an AdditionalFile (simulating Sonar Scanner mode).
-        // CookieOptions lives in Microsoft.AspNetCore.Http (standalone 2.x package).
         using var project = await CreateProjectBuilderAsync(
-            packageReferences: [(Name: "Microsoft.AspNetCore.Http", Version: "2.3.10")],
-            additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+            packageReferences: [(Name: StandalonePackageThatShipsCookieOptions, Version: LastStandaloneAspNetCorePackageVersionBeforeSharedFrameworkOnly)],
+            additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>
@@ -134,10 +134,8 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-2245/")]
     public async Task WarnOnPseudorandomNumberGeneratorUsage()
     {
-        // S2245 is a Sonar security hotspot — it only fires when the rule is listed
-        // in a SonarLint.xml passed as an AdditionalFile (simulating Sonar Scanner mode).
-        using var project = await CreateProjectBuilderAsync(additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+        using var project = await CreateProjectBuilderAsync(additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>
@@ -169,10 +167,8 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-2257/")]
     public async Task WarnOnNonstandardCryptographicAlgorithm()
     {
-        // S2257 is a Sonar security hotspot — it only fires when the rule is listed
-        // in a SonarLint.xml passed as an AdditionalFile (simulating Sonar Scanner mode).
-        using var project = await CreateProjectBuilderAsync(additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+        using var project = await CreateProjectBuilderAsync(additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>
@@ -285,13 +281,10 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-3330/")]
     public async Task WarnOnCookieWithoutHttpOnlyFlag()
     {
-        // S3330 is a Sonar security hotspot — it only fires when the rule is listed
-        // in a SonarLint.xml passed as an AdditionalFile (simulating Sonar Scanner mode).
-        // CookieOptions lives in Microsoft.AspNetCore.Http (standalone 2.x package).
         using var project = await CreateProjectBuilderAsync(
-            packageReferences: [(Name: "Microsoft.AspNetCore.Http", Version: "2.3.10")],
-            additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+            packageReferences: [(Name: StandalonePackageThatShipsCookieOptions, Version: LastStandaloneAspNetCorePackageVersionBeforeSharedFrameworkOnly)],
+            additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>
@@ -395,10 +388,8 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-4036/")]
     public async Task WarnOnUnsafeOsCommandPathSearch()
     {
-        // S4036 is a Sonar security hotspot — it only fires when the rule is listed
-        // in a SonarLint.xml passed as an AdditionalFile (simulating Sonar Scanner mode).
-        using var project = await CreateProjectBuilderAsync(additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+        using var project = await CreateProjectBuilderAsync(additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>
@@ -570,16 +561,10 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
     [Fact]
     [RuleDoc("S4507", "Delivering code in production with debug features activated is security-sensitive",
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-4507/")]
-    public async Task WarnOnDebugFeaturesInProduction()
+    public async Task WarnOnDeveloperExceptionPageNotGuardedByIsDevelopmentUsingStubsResolvedByFullName()
     {
-        // S4507 is a Sonar security hotspot — it only fires when the rule is listed
-        // in a SonarLint.xml passed as an AdditionalFile (simulating Sonar Scanner mode).
-        // The analyzer checks for calls to UseDeveloperExceptionPage() that are not
-        // guarded by an IsDevelopment() check in the same method scope, and where the
-        // class is not named StartupDevelopment.
-        // Stub types work here because MemberDescriptor resolves by FQN via SemanticModel.
-        using var project = await CreateProjectBuilderAsync(additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+        using var project = await CreateProjectBuilderAsync(additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>
@@ -629,14 +614,14 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
     public async Task WarnOnDisabledCsrfProtection()
     {
         using var project = await CreateProjectBuilderAsync(
-            packageReferences: [(Name: "Microsoft.AspNetCore.Mvc", Version: "2.3.10")],
+            packageReferences: [(Name: "Microsoft.AspNetCore.Mvc", Version: LastStandaloneAspNetCorePackageVersionBeforeSharedFrameworkOnly)],
             properties:
             [
                 (Name: "NuGetAudit", Value: "false"),
                 (Name: "NoWarn", Value: "NU1903;NU1902;CA1515;CA1822")
             ],
-            additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+            additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>
@@ -689,13 +674,10 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-5122/")]
     public async Task WarnOnPermissiveCorsPolicy()
     {
-        // S5122 is a Sonar security hotspot — it only fires when the rule is listed
-        // in a SonarLint.xml passed as an AdditionalFile (simulating Sonar Scanner mode).
-        // CorsPolicyBuilder lives in Microsoft.AspNetCore.Cors (standalone 2.x package).
         using var project = await CreateProjectBuilderAsync(
-            packageReferences: [(Name: "Microsoft.AspNetCore.Cors", Version: "2.3.10")],
-            additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+            packageReferences: [(Name: StandalonePackageThatShipsCorsPolicyBuilder, Version: LastStandaloneAspNetCorePackageVersionBeforeSharedFrameworkOnly)],
+            additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>
@@ -730,15 +712,11 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
     [Fact]
     [RuleDoc("S5332", "Using clear-text protocols is security-sensitive",
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-5332/")]
-    public async Task WarnOnClearTextProtocolUsage()
+    public async Task WarnOnClearTextSmtpClientWithoutEnableSsl()
     {
-        // S5332 is a Sonar security hotspot — it only fires when the rule is listed
-        // in a SonarLint.xml passed as an AdditionalFile (simulating Sonar Scanner mode).
-        // SmtpClient without EnableSsl=true is the trigger (example.com/localhost are exempt
-        // from the http:// regex, but SmtpClient without EnableSsl fires the EnableSslRule).
         using var project = await CreateProjectBuilderAsync(
-            additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+            additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>
@@ -804,10 +782,8 @@ public class SonarAnalyzerRulesSecurityShould(PackageFixture fixture, ITestOutpu
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-5443/")]
     public async Task WarnOnPubliclyWritableDirectoryUsage()
     {
-        // S5443 is a Sonar security hotspot — it only fires when the rule is listed
-        // in a SonarLint.xml passed as an AdditionalFile (simulating Sonar Scanner mode).
-        using var project = await CreateProjectBuilderAsync(additionalFiles: ["SonarLint.xml"]);
-        await project.AddFileAsync("SonarLint.xml", """
+        using var project = await CreateProjectBuilderAsync(additionalFiles: [HotspotRulesOnlyFireWhenListedInSonarLintXml]);
+        await project.AddFileAsync(HotspotRulesOnlyFireWhenListedInSonarLintXml, """
             <?xml version="1.0" encoding="UTF-8"?>
             <AnalysisInput>
               <Rules>

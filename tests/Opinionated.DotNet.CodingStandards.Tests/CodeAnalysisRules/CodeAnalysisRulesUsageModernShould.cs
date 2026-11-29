@@ -6,19 +6,18 @@ namespace Opinionated.DotNet.CodingStandards.Tests.CodeAnalysisRules;
 public class CodeAnalysisRulesUsageModernShould(PackageFixture fixture, ITestOutputHelper testOutputHelper)
     : CodingStandardsTestBase(fixture, testOutputHelper)
 {
+    private const string CompilerFeatureThatAllowsHashColonDirectivesInANormalProject = "FileBasedProgram";
+    private const string AnalyzerOnlyInspectsTheFileAtThisPath = "$([System.IO.Path]::Combine($(MSBuildProjectDirectory), 'Program.cs'))";
+
     [Fact]
     [RuleDoc("CA2266", "File-based program entry point should start with '#!'",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2266")]
-    public async Task RequireShebangInFileBasedProgramEntryPoint()
+    public async Task RequireShebangInFileBasedProgramEntryPointUsingIncludeDirective()
     {
-        // The analyzer only runs on the file whose path equals the EntryPointFilePath MSBuild property
-        // (made compiler-visible by the NetAnalyzers targets), and only reports when that file uses an
-        // '#:include' or '#:ref' directive without a leading '#!' line. The compiler rejects '#:'
-        // directives in a normal project unless the FileBasedProgram feature flag is on.
         using var project = await CreateProjectBuilderAsync(properties:
         [
-            ("Features", "FileBasedProgram"),
-            ("EntryPointFilePath", "$([System.IO.Path]::Combine($(MSBuildProjectDirectory), 'Program.cs'))"),
+            ("Features", CompilerFeatureThatAllowsHashColonDirectivesInANormalProject),
+            ("EntryPointFilePath", AnalyzerOnlyInspectsTheFileAtThisPath),
         ]);
         await project.AddFileAsync(
             "Program.cs",
@@ -40,8 +39,7 @@ public class CodeAnalysisRulesUsageModernShould(PackageFixture fixture, ITestOut
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2267")]
     public async Task QuoteWhitespaceInFileBasedProgramDirectives()
     {
-        // The compiler rejects '#:' directives in a normal project unless the FileBasedProgram feature flag is on.
-        using var project = await CreateProjectBuilderAsync(properties: [("Features", "FileBasedProgram")]);
+        using var project = await CreateProjectBuilderAsync(properties: [("Features", CompilerFeatureThatAllowsHashColonDirectivesInANormalProject)]);
         await project.AddFileAsync(
             "Program.cs",
             """

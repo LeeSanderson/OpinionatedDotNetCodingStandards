@@ -723,8 +723,6 @@ public class SonarAnalyzerRulesBestPracticesShould(PackageFixture fixture, ITest
             """);
         var buildOutput = await project.BuildAndGetOutputAsync();
 
-        // dotnet_diagnostic.S1309.severity = suggestion, so it surfaces as a SARIF "note"
-        // (TreatWarningsAsErrors only escalates warnings) rather than failing the build.
         buildOutput.HasNote("S1309").ShouldBeTrue();
     }
 

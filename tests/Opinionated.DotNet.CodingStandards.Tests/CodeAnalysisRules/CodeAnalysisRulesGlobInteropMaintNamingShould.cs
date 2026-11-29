@@ -6,6 +6,8 @@ namespace Opinionated.DotNet.CodingStandards.Tests.CodeAnalysisRules;
 public class CodeAnalysisRulesGlobInteropMaintNamingShould(PackageFixture fixture, ITestOutputHelper testOutputHelper)
     : CodingStandardsTestBase(fixture, testOutputHelper)
 {
+    private const string LoggingAbstractionsWithoutWhichTheLoggerAnalyzerBails = "Microsoft.Extensions.Logging.Abstractions";
+
     [Fact]
     [RuleDoc("CA1304", "Specify CultureInfo",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1304")]
@@ -525,22 +527,8 @@ public class CodeAnalysisRulesGlobInteropMaintNamingShould(PackageFixture fixtur
     [Fact]
     [RuleDoc("CA1419", "Provide a parameterless constructor that is as visible as the containing type for concrete types derived from 'System.Runtime.InteropServices.SafeHandle'",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1419")]
-    public async Task RequireParameterlessConstructorOnSafeHandleSubclass()
+    public async Task ProhibitSafeHandleParameterlessConstructorLessVisibleThanTheType()
     {
-        // The old probe declared a SafeHandle subclass with ONLY a parameterized
-        // constructor (no parameterless one) and asserted CA1419 should fire. That is
-        // exactly the case the analyzer does NOT flag. The analyzer
-        // (ProvidePublicParameterlessSafeHandleConstructorAnalyzer in roslyn-analyzers)
-        // registers a SymbolAction on NamedType and, for a concrete class inheriting
-        // SafeHandle, iterates type.InstanceConstructors looking ONLY for a constructor
-        // whose Parameters.Length == 0; it reports only when such a parameterless
-        // constructor exists AND is less visible than the type. With no parameterless
-        // constructor at all the loop body never matches, so nothing is emitted.
-        // The real violation is a public SafeHandle subclass whose parameterless
-        // constructor is LESS visible (here private) than the public containing type.
-        // CA1419 ships at RuleLevel.IdeSuggestion, but the package's editorconfig sets
-        // dotnet_diagnostic.CA1419.severity = warning, and TreatWarningsAsErrors=true
-        // promotes it to an error in SARIF -> HasError.
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",
@@ -567,7 +555,7 @@ public class CodeAnalysisRulesGlobInteropMaintNamingShould(PackageFixture fixtur
     [Fact]
     [RuleDoc("CA1511", "Use ArgumentException throw helper",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1511")]
-    public async Task UseArgumentExceptionThrowHelper()
+    public async Task UseArgumentExceptionThrowHelperWhenMessageArgumentIsEmpty()
     {
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
@@ -588,18 +576,6 @@ public class CodeAnalysisRulesGlobInteropMaintNamingShould(PackageFixture fixtur
             """);
         var buildOutput = await project.BuildAndGetOutputAsync();
 
-        // CA1511 fires on `if (string.IsNullOrEmpty(arg)) throw new ArgumentException(...)`, recommending
-        // ArgumentException.ThrowIfNullOrEmpty(arg). The old probe used a *meaningful* message
-        // (new ArgumentException("Value cannot be null or empty", nameof(value))) which silently suppresses
-        // the rule: UseExceptionThrowHelpers.HasPossiblyMeaningfulAdditionalArguments runs for every throw
-        // and, for ArgumentException, returns true when args[0] (the message) is neither null nor "" -- so
-        // the analyzer returns early and never emits CA1511. The "only IDE0055 fires / formatter-backed"
-        // conclusion was therefore a wrong-argument-shape misdiagnosis, not a dead rule. The Microsoft
-        // canonical example deliberately uses an EMPTY message: `throw new ArgumentException("", "arg")`.
-        // Using "" as the message (and a constant paramName at index 1) makes the rule fire. CA1511 is
-        // RuleLevel.IdeSuggestion but the package editorconfig raises it to warning, so under
-        // TreatWarningsAsErrors it surfaces as an error. Reference: UseExceptionThrowHelpers.cs in
-        // dotnet/roslyn-analyzers (HasPossiblyMeaningfulAdditionalArguments).
         buildOutput.HasError("CA1511").ShouldBeTrue();
     }
 
@@ -641,15 +617,6 @@ public class CodeAnalysisRulesGlobInteropMaintNamingShould(PackageFixture fixtur
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1421")]
     public async Task ReportRuntimeMarshallingWhenDisableRuntimeMarshallingIsApplied()
     {
-        // CA1421 fires when a Marshal runtime-marshalling API (OffsetOf/SizeOf/StructureToPtr/PtrToStructure)
-        // is called while [assembly: DisableRuntimeMarshalling] is applied. The analyzer
-        // (DisabledRuntimeMarshallingAssemblyAnalyzer in roslyn-analyzers) registers an OperationAction on
-        // OperationKind.Invocation and reports when invocation.TargetMethod.ConstructedFrom is in the
-        // collected Marshal method set; Marshal.OffsetOf is always reported (its transform-equivalent arm is
-        // "OffsetOf" => false). No P/Invoke is involved, so the assembly attribute breaks nothing else in the
-        // isolated single-file project. CA1421 ships at RuleLevel.IdeSuggestion, but the package editorconfig
-        // sets dotnet_diagnostic.CA1421.severity = warning, and TreatWarningsAsErrors=true promotes it to an
-        // error in SARIF -> HasError.
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",
@@ -740,19 +707,8 @@ public class CodeAnalysisRulesGlobInteropMaintNamingShould(PackageFixture fixtur
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1727")]
     public async Task RequirePascalCaseForLogMessagePlaceholders()
     {
-        // CA1727 fires when a structured-logging message template contains a named
-        // placeholder whose first character is lower-case. LoggerMessageDefineAnalyzer
-        // registers its OperationKind.Invocation action only when ILogger, LoggerExtensions
-        // and LoggerMessage all resolve (all live in Microsoft.Extensions.Logging.Abstractions,
-        // added here as a PackageReference). For a LoggerExtensions call with a constant
-        // message and a single lower-cased placeholder ("{myValue}"), LogValuesFormatter
-        // parses ValueNames = ["myValue"] and the rule reports because char.IsLower(valueName[0])
-        // is true. One placeholder with exactly one argument keeps the arg count matched, so
-        // CA2017 does not also fire. CA1727 ships at RuleLevel.IdeHidden_BulkConfigurable
-        // (hidden), but the package editorconfig sets dotnet_diagnostic.CA1727.severity =
-        // warning, and TreatWarningsAsErrors=true promotes it to a SARIF error.
         using var project = await CreateProjectBuilderAsync(
-            packageReferences: [(Name: "Microsoft.Extensions.Logging.Abstractions", Version: "10.0.0")]);
+            packageReferences: [(Name: LoggingAbstractionsWithoutWhichTheLoggerAnalyzerBails, Version: "10.0.0")]);
         await project.AddFileAsync(
             "Program.cs",
             """

@@ -638,12 +638,9 @@ public class MeziantouAnalyzersExtendedShould(PackageFixture fixture, ITestOutpu
     [Fact]
     [RuleDoc("MA0054", "Embed the caught exception as innerException",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0054.md")]
-    public async Task EmbedCaughtExceptionAsInnerException()
+    public async Task EmbedCaughtExceptionAsInnerExceptionWhenExceptionTypeHasInnerExceptionOverload()
     {
         using var project = await CreateProjectBuilderAsync();
-        // Throwing a NEW System.Exception from inside a catch block without passing the
-        // caught exception as innerException fires MA0054: System.Exception declares an
-        // (string, Exception) overload, so the analyzer's HasOverloadWithAdditionalParameterOfType guard is satisfied.
         await project.AddFileAsync("Program.cs", """
             namespace test;
 
@@ -674,9 +671,6 @@ public class MeziantouAnalyzersExtendedShould(PackageFixture fixture, ITestOutpu
     public async Task ObsoleteAttributesShouldIncludeExplanations()
     {
         using var project = await CreateProjectBuilderAsync();
-        // [System.Obsolete] with no constructor argument => ConstructorArguments.Length == 0,
-        // which is exactly what ObsoleteAttributesShouldIncludeExplanationsAnalyzer reports.
-        // MA0070 ships with default severity Info, so it surfaces in SARIF as level "note" (not "error").
         await project.AddFileAsync("Program.cs", """
             namespace test;
             public class C

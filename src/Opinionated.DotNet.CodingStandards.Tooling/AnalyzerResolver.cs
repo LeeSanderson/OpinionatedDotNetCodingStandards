@@ -6,20 +6,18 @@ namespace Opinionated.DotNet.CodingStandards.Tooling;
 
 public static class AnalyzerResolver
 {
-    // Maps NuGet package id (lowercase) to the corresponding editorconfig file name.
-    // Up to 1.2.0-beta.556, StyleCop.Analyzers was a metapackage whose analyzer DLL lived in
-    // the transitive stylecop.analyzers.unstable package, which is where the editorconfig's
-    // ".Unstable" name comes from. From 1.3.1-beta the DLL ships in StyleCop.Analyzers itself
-    // and the .Unstable package is gone, so the id is keyed here; the editorconfig keeps its
-    // original file name because it is part of the shipped package payload.
+    private const string StyleCopEditorConfigKeepsNameOfRetiredUnstableMetapackageDependency =
+        "Analyzer.StyleCop.Analyzers.Unstable.editorconfig";
+
     private static readonly IReadOnlyDictionary<string, string> PackageAllowMap =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["meziantou.analyzer"] = "Analyzer.Meziantou.Analyzer.editorconfig",
             ["microsoft.codeanalysis.bannedapianalyzers"] = "Analyzer.Microsoft.CodeAnalysis.BannedApiAnalyzers.editorconfig",
             ["microsoft.codeanalysis.netanalyzers"] = "Analyzer.Microsoft.CodeAnalysis.NetAnalyzers.editorconfig",
+            ["nocomments.analyzers"] = "Analyzer.NoComments.Analyzers.editorconfig",
             ["sonaranalyzer.csharp"] = "Analyzer.SonarAnalyzer.CSharp.editorconfig",
-            ["stylecop.analyzers"] = "Analyzer.StyleCop.Analyzers.Unstable.editorconfig",
+            ["stylecop.analyzers"] = StyleCopEditorConfigKeepsNameOfRetiredUnstableMetapackageDependency,
         };
 
     public static Task<IReadOnlyList<AnalyzerPackageInfo>> ResolveAsync(
@@ -115,7 +113,7 @@ public static class AnalyzerResolver
             }
 
             var candidates = CollectCsharpAnalyzerFiles(files);
-            var selected = SelectBestRoslynVersion(candidates, LoadedRoslynVersion);
+            var selected = SelectBestRoslynVersion(candidates, NewestRoslynVersionThisProcessCanLoadAnalyzersFor);
 
             if (selected.Count == 0)
             {
@@ -144,13 +142,12 @@ public static class AnalyzerResolver
                 version,
                 relPath.Replace('/', Path.DirectorySeparatorChar));
 
-            // Try each package folder in order; use the first that has the file.
-            var found = packageFolders
+            var firstPackageFolderContainingDll = packageFolders
                 .Select(packageFolder => Path.Combine(packageFolder, relativePart))
                 .FirstOrDefault(File.Exists);
-            if (found != null)
+            if (firstPackageFolderContainingDll != null)
             {
-                dlls.Add(found);
+                dlls.Add(firstPackageFolderContainingDll);
             }
         }
 
@@ -175,20 +172,13 @@ public static class AnalyzerResolver
 
     private static readonly Regex RoslynVersionPattern = new(@"^roslyn(\d+)\.(\d+)$", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
 
-    // Segment counts for the supported analyzer path layouts under the "analyzers/" prefix.
-    private const int FlatLegacySegments = 2;          // analyzers/<name>.dll
-    private const int PlatformNeutralSegments = 3;     // analyzers/dotnet/<name>.dll
-    private const int DirectCsharpSegments = 4;        // analyzers/dotnet/cs/<name>.dll
-    private const int RoslynVersionedSegments = 5;     // analyzers/dotnet/roslynX.Y/cs/<name>.dll
-    private const int RoslynFolderIndex = 2;           // index of the roslynX.Y segment in a versioned path
-    private const int CsharpSegmentIndexInVersioned = 3; // index of "cs" in a roslyn-versioned path
+    private const int SegmentCountOfAnalyzersNameDll = 2;
+    private const int SegmentCountOfAnalyzersDotnetNameDll = 3;
+    private const int SegmentCountOfAnalyzersDotnetCsNameDll = 4;
+    private const int SegmentCountOfAnalyzersDotnetRoslynVersionCsNameDll = 5;
+    private const int IndexOfSegmentAfterDotnetHoldingRoslynVersionOrCs = 2;
+    private const int IndexOfCsSegmentAfterRoslynVersion = 3;
 
-    // Returns relative paths (forward-slash) for C# analyzer DLLs in the package.
-    // Accepted patterns:
-    //   analyzers/<name>.dll                      (flat legacy layout)
-    //   analyzers/dotnet/<name>.dll               (platform-neutral)
-    //   analyzers/dotnet/cs/<name>.dll            (direct C#, no sub-folder)
-    //   analyzers/dotnet/roslyn<X>.<Y>/cs/<name>.dll  (roslyn-versioned C#)
     private static List<string> CollectCsharpAnalyzerFiles(JsonElement files)
     {
         var result = new List<string>();
@@ -204,7 +194,7 @@ public static class AnalyzerResolver
             }
 
             var parts = filePath.Split('/');
-            if (parts.Length >= FlatLegacySegments && parts[0] == "analyzers" && IsCsharpAnalyzerLayout(parts))
+            if (parts.Length >= SegmentCountOfAnalyzersNameDll && parts[0] == "analyzers" && IsCsharpAnalyzerLayout(parts))
             {
                 result.Add(filePath);
             }
@@ -215,51 +205,44 @@ public static class AnalyzerResolver
 
     private static bool IsCsharpAnalyzerLayout(string[] parts)
     {
-        if (parts.Length == FlatLegacySegments)
+        if (parts.Length == SegmentCountOfAnalyzersNameDll)
         {
-            return true; // flat legacy: analyzers/<name>.dll
+            return true;
         }
 
-        if (parts.Length < PlatformNeutralSegments || parts[1] != "dotnet")
+        if (parts.Length < SegmentCountOfAnalyzersDotnetNameDll || parts[1] != "dotnet")
         {
             return false;
         }
 
-        if (parts.Length == PlatformNeutralSegments)
+        if (parts.Length == SegmentCountOfAnalyzersDotnetNameDll)
         {
-            return true; // platform-neutral: analyzers/dotnet/<name>.dll
+            return true;
         }
 
-        if (parts.Length == DirectCsharpSegments && parts[RoslynFolderIndex] == "cs")
+        if (parts.Length == SegmentCountOfAnalyzersDotnetCsNameDll && parts[IndexOfSegmentAfterDotnetHoldingRoslynVersionOrCs] == "cs")
         {
-            return true; // direct C#: analyzers/dotnet/cs/<name>.dll
+            return true;
         }
 
-        if (parts.Length == RoslynVersionedSegments && RoslynVersionPattern.IsMatch(parts[RoslynFolderIndex]) && parts[CsharpSegmentIndexInVersioned] == "cs")
+        if (parts.Length == SegmentCountOfAnalyzersDotnetRoslynVersionCsNameDll && RoslynVersionPattern.IsMatch(parts[IndexOfSegmentAfterDotnetHoldingRoslynVersionOrCs]) && parts[IndexOfCsSegmentAfterRoslynVersion] == "cs")
         {
-            return true; // roslyn-versioned: analyzers/dotnet/roslynX.Y/cs/<name>.dll
+            return true;
         }
 
         return false;
     }
 
-    // The Roslyn version this tooling process itself loads. A roslyn-versioned analyzer DLL built
-    // against a NEWER Roslyn than this cannot be loaded here — AnalyzerFileReference.GetAnalyzers()
-    // throws and DescriptorExtractor silently yields no descriptors for the whole package, which
-    // reads downstream as "every rule went stale". So selection is capped at this version.
-    private static readonly Version LoadedRoslynVersion =
+    private static readonly Version NewestRoslynVersionThisProcessCanLoadAnalyzersFor =
         typeof(Microsoft.CodeAnalysis.SyntaxTree).Assembly.GetName().Version ?? new Version(0, 0);
 
-    // When there are roslyn-versioned DLLs, keeps only those from the highest roslyn version that
-    // the caller can actually load (folder version <= maxRoslynVersion). Flat legacy DLLs
-    // (analyzers/<name>.dll) and platform-neutral DLLs are always included.
     public static IReadOnlyList<string> SelectBestRoslynVersion(IEnumerable<string> candidates, Version maxRoslynVersion)
     {
         var all = candidates.ToList();
-        var flat = all.Where(p => p.Split('/').Length == FlatLegacySegments).ToList();
-        var platformNeutral = all.Where(p => p.Split('/').Length == PlatformNeutralSegments).ToList();
-        var versioned = all.Where(p => p.Split('/').Length == RoslynVersionedSegments).ToList();
-        var direct = all.Where(p => p.Split('/').Length == DirectCsharpSegments).ToList();
+        var flat = all.Where(p => p.Split('/').Length == SegmentCountOfAnalyzersNameDll).ToList();
+        var platformNeutral = all.Where(p => p.Split('/').Length == SegmentCountOfAnalyzersDotnetNameDll).ToList();
+        var versioned = all.Where(p => p.Split('/').Length == SegmentCountOfAnalyzersDotnetRoslynVersionCsNameDll).ToList();
+        var direct = all.Where(p => p.Split('/').Length == SegmentCountOfAnalyzersDotnetCsNameDll).ToList();
 
         if (versioned.Count == 0)
         {
@@ -267,7 +250,7 @@ public static class AnalyzerResolver
         }
 
         var parsedFolders = versioned
-            .Select(p => p.Split('/')[RoslynFolderIndex])
+            .Select(p => p.Split('/')[IndexOfSegmentAfterDotnetHoldingRoslynVersionOrCs])
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Select(folder => (folder, match: RoslynVersionPattern.Match(folder)))
             .Where(x => x.match.Success)
@@ -277,11 +260,9 @@ public static class AnalyzerResolver
             .OrderByDescending(x => x.version)
             .ToList();
 
-        // Highest folder we can actually load. If every folder targets a newer Roslyn than we have,
-        // fall back to the lowest one — it still won't load, but returning the *closest* candidate
-        // keeps the failure diagnosable rather than arbitrary.
-        var loadable = parsedFolders.Find(x => x.version <= maxRoslynVersion);
-        var bestFolder = loadable.folder ?? (parsedFolders.Count > 0 ? parsedFolders[^1].folder : null);
+        var highestLoadable = parsedFolders.Find(x => x.version <= maxRoslynVersion);
+        var closestUnloadableKeepsFailureDiagnosable = parsedFolders.Count > 0 ? parsedFolders[^1].folder : null;
+        var bestFolder = highestLoadable.folder ?? closestUnloadableKeepsFailureDiagnosable;
 
         if (bestFolder is null)
         {
@@ -291,7 +272,7 @@ public static class AnalyzerResolver
         return [
             .. flat,
             .. platformNeutral,
-            .. versioned.Where(p => p.Split('/')[RoslynFolderIndex].Equals(bestFolder, StringComparison.OrdinalIgnoreCase)),
+            .. versioned.Where(p => p.Split('/')[IndexOfSegmentAfterDotnetHoldingRoslynVersionOrCs].Equals(bestFolder, StringComparison.OrdinalIgnoreCase)),
         ];
     }
 }

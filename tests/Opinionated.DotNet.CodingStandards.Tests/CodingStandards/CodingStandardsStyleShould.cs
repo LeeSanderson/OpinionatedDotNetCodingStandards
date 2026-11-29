@@ -6,6 +6,8 @@ namespace Opinionated.DotNet.CodingStandards.Tests.CodingStandards;
 public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelper testOutputHelper)
     : CodingStandardsTestBase(fixture, testOutputHelper)
 {
+    private const string VarPreferenceRulesTrippedByTheExplicitlyTypedCollectionExpressionTarget = "IDE0007;IDE0008";
+
     [Fact]
     public async Task IgnoreNameCanBeSimplifiedAsOnlyTreatedAsErrorsInIde()
     {
@@ -29,10 +31,8 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("CA1866", "Use char overload",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1866")]
-    public async Task AllowIndividualRuleSuppressionViaNoWarn()
+    public async Task AllowIndividualRuleSuppressionViaNoWarnWithoutSilencingOtherRules()
     {
-        // NoWarn targets RS0030 only — CA1866 (a different rule) must still fire,
-        // proving the override is scoped and the ruleset remains layerable
         using var project = await CreateProjectBuilderAsync(properties: [(Name: "NoWarn", Value: "RS0030")]);
         await project.AddFileAsync("Program.cs", "_ = System.DateTime.Now;\r\n_ = \"hello\".IndexOf(\"h\");\r\n");
         var buildOutput = await project.BuildAndGetOutputAsync();
@@ -824,10 +824,8 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE0030", "Use coalesce expression",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide0030")]
-    public async Task UseCoalesceExpressionForNullableValueType()
+    public async Task UseCoalesceExpressionForNotHasValueTernaryOnNullableValueType()
     {
-        // IDE0030's analyzer (AbstractUseCoalesceExpressionForNullableTernaryConditionalCheckDiagnosticAnalyzer)
-        // fires only on the exact shape "!x.HasValue ? y : x.Value" for a Nullable<T>, NOT on a "x != null" comparison.
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",
@@ -847,14 +845,9 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE0031", "Use null propagation",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide0031")]
-    public async Task UseNullPropagation()
+    public async Task UseNullPropagationForPropertyAccessOnNullCheckedReference()
     {
         using var project = await CreateProjectBuilderAsync();
-        // Non-null branch must be a property/field access on a reference-typed nullable
-        // receiver: the analyzer explicitly bails when the accessed member is a method
-        // symbol (`x == null ? x : x.M` cannot become `x?.M`), so a method-call branch
-        // never fires IDE0031. A property access (node.Value) is convertible to node?.Value
-        // and triggers "Null check can be simplified".
         await project.AddFileAsync(
             "Program.cs",
             """
@@ -899,13 +892,10 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE0070", "Use 'System.HashCode'",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide0070")]
-    public async Task UseSystemHashCodeInsteadOfManualHashCodeAccumulator()
+    public async Task UseSystemHashCodeInsteadOfMultiStatementHashCodeAccumulator()
     {
         using var project = await CreateProjectBuilderAsync();
 
-        // IDE0070 fires only on the VS-generated multi-statement accumulator GetHashCode
-        // (HashCodeAnalyzer requires an IBlockOperation body with statements.Length >= 3),
-        // NOT on an expression-bodied `=> X ^ Y`. It is severity=suggestion so it surfaces as a SARIF note.
         await project.AddFileAsync(
             "Program.cs",
             """
@@ -1040,11 +1030,9 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE0260", "Use pattern matching",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide0260")]
-    public async Task UsePatternMatchingOverAsWithMemberAccess()
+    public async Task UsePatternMatchingOverAsCastNullConditionalMemberComparedToConstant()
     {
         using var project = await CreateProjectBuilderAsync();
-        // IDE0260 fires on `(expr as T)?.Member == constant` (as-cast + null-conditional
-        // member access compared to a non-null constant), convertible to `expr is T { Member: constant }`.
         await project.AddFileAsync(
             "Program.cs",
             """
@@ -1063,10 +1051,8 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE0280", "Use 'nameof'",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide0280")]
-    public async Task UseNameofInsteadOfStringLiteral()
+    public async Task UseNameofInsteadOfStringLiteralInNullableAnalysisAttribute()
     {
-        // IDE0280 fires on a string-literal parameter name inside a nullable-analysis attribute
-        // (here NotNullIfNotNull) when a parameter of that name is in scope - the fix is nameof(input).
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",
@@ -1088,16 +1074,10 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE0304", "Simplify collection initialization",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide0304")]
-    public async Task SimplifyBuilderCollectionInitialization()
+    public async Task SimplifyBuilderCollectionInitializationAssignedToExplicitlyTypedLocal()
     {
-        // IDE0304 ("Use collection expression for builder") fires on the ImmutableArray builder
-        // pattern: CreateBuilder<T>() ... Add(...) ... a local assigned from ToImmutable(). The
-        // 'using' import keeps the factory receiver a simple name (the analyzer skips qualified
-        // receivers), and the explicit-typed result local gives the analyzer a collection-expression
-        // target (a 'var' result does not fire). The explicit type trips IDE0007 'use var', so that
-        // companion rule is suppressed via NoWarn to isolate IDE0304.
         using var project = await CreateProjectBuilderAsync(properties: [
-            (Name: "NoWarn", Value: "IDE0007;IDE0008"),
+            (Name: "NoWarn", Value: VarPreferenceRulesTrippedByTheExplicitlyTypedCollectionExpressionTarget),
         ]);
         await project.AddFileAsync(
             "Program.cs",
@@ -1128,10 +1108,6 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide1006")]
     public async Task RequireUnderscorePrefixForPrivateFields()
     {
-        // The package's naming config requires private fields to use the _camelCase style
-        // (dotnet_naming_style.camel_case_underscore_prefix.required_prefix = _). A private
-        // field with no underscore prefix triggers IDE1006 ("Missing prefix: '_'"), which is
-        // build-enforced (EnforceOnBuild.Recommended) at warning severity -> SARIF error.
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",
@@ -1153,8 +1129,6 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide2002")]
     public async Task ProhibitBlankLineBetweenConsecutiveBraces()
     {
-        // The inner if-block's '}' and the method's '}' are two consecutive
-        // closing braces separated by a blank line — the exact shape IDE2002 reports.
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",
@@ -1180,13 +1154,9 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE2005", "Blank line not allowed after conditional expression token",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide2005")]
-    public async Task ProhibitBlankLineAfterConditionalExpressionToken()
+    public async Task ProhibitBothConditionalExpressionTokensEndingTheirLines()
     {
         using var project = await CreateProjectBuilderAsync();
-        // IDE2005 fires only when BOTH the '?' and ':' conditional-expression tokens sit at
-        // the end of their line (the analyzer's IsOk guard returns early if either token is
-        // followed inline by the next token). Splitting both tokens onto their own lines makes
-        // IsOk(QuestionToken) and IsOk(ColonToken) both false, so the diagnostic is reported.
         await project.AddFileAsync(
             "Program.cs",
             """
@@ -1209,16 +1179,10 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
     [Fact]
     [RuleDoc("IDE2006", "Blank line not allowed after arrow expression clause token",
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide2006")]
-    public async Task ProhibitBlankLineAfterArrowExpressionClauseToken()
+    public async Task ProhibitBlankLineAfterArrowExpressionClauseTokenOnceLocalEditorConfigRevokesPackageAllowance()
     {
         using var project = await CreateProjectBuilderAsync();
 
-        // IDE2006's analyzer (ArrowExpressionClausePlacementDiagnosticAnalyzer) returns early
-        // when AllowBlankLineAfterTokenInArrowExpressionClause is true. The package's
-        // CodeStyle.editorconfig ships that option as true (a global_level=-1 config), so by
-        // default only IDE0055 fires. A local editorconfig overrides the option back to false
-        // (file-scoped config wins over the package's global config), which re-enables IDE2006
-        // so the blank line after the arrow expression is reported.
         await project.AddFileAsync(
             ".editorconfig",
             """
@@ -1246,20 +1210,6 @@ public class CodingStandardsStyleShould(PackageFixture fixture, ITestOutputHelpe
         HelpLink = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide0064")]
     public async Task RequireStructFieldsToBeWritableWhenAssigningThis()
     {
-        // IDE0064 (CSharpMakeStructFieldsWritableDiagnosticAnalyzer) fires when a struct has a
-        // readonly instance field AND a non-constructor member assigns to `this` (e.g.
-        // `this = new Counter(0)`). That assignment is legal C# (NOT the CS0191 the prior
-        // "untestable" reason claimed -- CS0191 is about assigning a readonly *field* outside
-        // its constructor, not about assigning `this`). The analyzer's trigger is:
-        //   - namedTypeSymbol.TypeKind == TypeKind.Struct
-        //   - a field matching { AssociatedSymbol: null, IsStatic: false, IsReadOnly: true }
-        //   - an OperationKind.SimpleAssignment whose Target is
-        //     IInstanceReferenceOperation { ReferenceKind: ContainingTypeInstance } in a
-        //     non-constructor method.
-        // The package ships IDE0064 at `suggestion` severity (config/analyzers/
-        // Analyzer.Microsoft.CodeAnalysis.CSharp.CodeStyle.editorconfig line 276), so at build
-        // it surfaces in SARIF at level "note" -- asserted with HasNote, matching the dozens of
-        // other suggestion-severity rules in this suite (IDE0066, IDE0250, the MA family, etc.).
         using var project = await CreateProjectBuilderAsync();
         await project.AddFileAsync(
             "Program.cs",

@@ -723,18 +723,10 @@ public class MeziantouAnalyzers3Should(PackageFixture fixture, ITestOutputHelper
     [Fact]
     [RuleDoc("MA0220", "The configured regular expression is not valid",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0220.md")]
-    public async Task ProhibitInvalidConfiguredRegularExpression()
+    public async Task ProhibitUnparsableRegexInBareMeziantouEditorConfigOption()
     {
         using var project = await CreateProjectBuilderAsync();
 
-        // MA0220 validates .editorconfig option values rather than source code:
-        // InvalidRegexConfigurationAnalyzer reads the options per syntax tree and tries to compile
-        // each configured pattern, so the key is scoped with [*.cs] and spelled bare -- there is no
-        // dotnet_diagnostic./dotnet_code_quality. prefix on the keys it looks up
-        // (MA0003.excluded_methods_regex, MA0104.namespaces_regex and the legacy misspelled
-        // MA0104.namepaces_regex). '[' is an unterminated character class, so the value cannot be
-        // compiled to a Regex. MA0104's own severity is irrelevant: the analyzer validates the
-        // configured value regardless of whether the owning rule is enabled.
         await project.AddFileAsync(
             ".editorconfig",
             """
@@ -742,7 +734,6 @@ public class MeziantouAnalyzers3Should(PackageFixture fixture, ITestOutputHelper
             MA0104.namespaces_regex = [
             """);
 
-        // Fully compliant source (as per the happy-path test), so MA0220 is the only diagnostic.
         await project.AddFileAsync("Program.cs", "return;\r\n");
         var buildOutput = await project.BuildAndGetOutputAsync();
 
@@ -752,18 +743,10 @@ public class MeziantouAnalyzers3Should(PackageFixture fixture, ITestOutputHelper
     [Fact]
     [RuleDoc("MA0221", "TryGetValue method should use [MaybeNullWhen(false)] on the value parameter",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0221.md")]
-    public async Task UseMaybeNullWhenFalseOnTryGetValueOutParameter()
+    public async Task UseMaybeNullWhenFalseOnReimplementedIDictionaryTryGetValueOutParameter()
     {
         using var project = await CreateProjectBuilderAsync();
 
-        // MissingMaybeNullWhenAttributeOnTryGetValueAnalyzer only inspects the TryGetValue reached
-        // through a constructed IDictionary<TKey, TValue> on the analysed type, so a free-standing
-        // TryGetValue method is never reported. It additionally requires the out parameter to be
-        // nullable-annotated (hence TValue = string?, resolved as Annotated because the harness
-        // csproj sets <Nullable>enable</Nullable>). Re-listing IDictionary<string, string?> on the
-        // derived type re-implements the interface, so the explicit member below -- rather than
-        // Dictionary<,>'s own already-attributed TryGetValue -- is the implementation the analyzer
-        // looks at, and it lacks [MaybeNullWhen(false)].
         await project.AddFileAsync("Program.cs", """
             namespace test;
             public sealed class MyDictionary : Dictionary<string, string?>, IDictionary<string, string?>
@@ -784,18 +767,10 @@ public class MeziantouAnalyzers3Should(PackageFixture fixture, ITestOutputHelper
     [Fact]
     [RuleDoc("MA0222", "JsonSourceGenerationOptions should set RespectNullableAnnotations",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0222.md")]
-    public async Task RequireRespectNullableAnnotationsOnJsonSourceGenerationOptions()
+    public async Task RequireRespectNullableAnnotationsOnBareJsonSourceGenerationOptionsAttribute()
     {
         using var project = await CreateProjectBuilderAsync();
 
-        // JsonSourceGenerationOptionsAnalyzer reports on every type inheriting from
-        // JsonSerializerContext whose [JsonSourceGenerationOptions] attribute does not explicitly
-        // name RespectNullableAnnotations (any value satisfies it -- only the omission is
-        // reported). The bare attribute below is therefore the minimal trigger. Do NOT pass
-        // JsonSerializerDefaults.Strict as the constructor argument: that opts into both
-        // properties at once and suppresses the diagnostic. The type must stay 'partial' so the
-        // System.Text.Json source generator can emit the other half of the context; the analyzer
-        // deliberately reports against the hand-written declaration rather than the generated one.
         await project.AddFileAsync("Program.cs", """
             using System.Text.Json.Serialization;
             namespace test;
@@ -820,19 +795,10 @@ public class MeziantouAnalyzers3Should(PackageFixture fixture, ITestOutputHelper
     [Fact]
     [RuleDoc("MA0223", "JsonSourceGenerationOptions should set RespectRequiredConstructorParameters",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0223.md")]
-    public async Task RequireRespectRequiredConstructorParametersOnJsonSourceGenerationOptions()
+    public async Task RequireRespectRequiredConstructorParametersOnJsonSourceGenerationOptionsThatOnlySetsRespectNullableAnnotations()
     {
         using var project = await CreateProjectBuilderAsync();
 
-        // MA0223 is MA0222's sibling on the same attribute: JsonSourceGenerationOptionsAnalyzer
-        // reports it on every type inheriting from JsonSerializerContext whose
-        // [JsonSourceGenerationOptions] attribute does not explicitly name
-        // RespectRequiredConstructorParameters. RespectNullableAnnotations is set below purely to
-        // satisfy MA0222, so this snippet isolates MA0223 as the only rule of the pair left unmet.
-        // Do NOT pass JsonSerializerDefaults.Strict as the constructor argument: that opts into
-        // both properties at once and suppresses the diagnostic. The type must stay 'partial' so
-        // the System.Text.Json source generator can emit the other half of the context; the
-        // analyzer reports against the hand-written declaration rather than the generated one.
         await project.AddFileAsync("Program.cs", """
             using System.Text.Json.Serialization;
             namespace test;
@@ -857,19 +823,10 @@ public class MeziantouAnalyzers3Should(PackageFixture fixture, ITestOutputHelper
     [Fact]
     [RuleDoc("MA0224", "JsonSerializerOptions should set RespectNullableAnnotations",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0224.md")]
-    public async Task RequireRespectNullableAnnotationsOnJsonSerializerOptions()
+    public async Task RequireRespectNullableAnnotationsOnFreshJsonSerializerOptionsInitializer()
     {
         using var project = await CreateProjectBuilderAsync();
 
-        // MA0224 is the runtime-options counterpart of MA0222: JsonSerializerOptionsAnalyzer
-        // reports every JsonSerializerOptions creation that does not explicitly name
-        // RespectNullableAnnotations (any value satisfies it -- only the omission is reported).
-        // The property must exist on the type, which it does from .NET 9 onwards. Three shapes
-        // structurally suppress the diagnostic and must be avoided here: the copy constructor
-        // (new JsonSerializerOptions(other)), the JsonSerializerDefaults.Strict argument (which
-        // opts into both properties at once), and assigning the creation to a local that a later
-        // statement configures. Setting an unrelated property such as WriteIndented does not
-        // suppress it, so the initializer below is a genuine trigger.
         await project.AddFileAsync("Program.cs", """
             using System.Text.Json;
             namespace test;
@@ -892,18 +849,10 @@ public class MeziantouAnalyzers3Should(PackageFixture fixture, ITestOutputHelper
     [Fact]
     [RuleDoc("MA0225", "JsonSerializerOptions should set RespectRequiredConstructorParameters",
         HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0225.md")]
-    public async Task RequireRespectRequiredConstructorParametersOnJsonSerializerOptions()
+    public async Task RequireRespectRequiredConstructorParametersOnJsonSerializerOptionsThatOnlySetsRespectNullableAnnotations()
     {
         using var project = await CreateProjectBuilderAsync();
 
-        // MA0225 is MA0224's sibling on the same creation expression: JsonSerializerOptionsAnalyzer
-        // reports it whenever a JsonSerializerOptions creation does not explicitly name
-        // RespectRequiredConstructorParameters. RespectNullableAnnotations is set below purely to
-        // satisfy MA0224, so this snippet isolates MA0225 as the only rule of the pair left unmet.
-        // Avoid the three suppressing shapes: the copy constructor (new JsonSerializerOptions(other),
-        // which the analyzer skips outright), a JsonSerializerDefaults.Strict argument (which opts
-        // into both properties at once), and assigning the creation to a local that a later statement
-        // configures. Merely *using* the local afterwards, as below, does not count as configuring it.
         await project.AddFileAsync("Program.cs", """
             using System.Text.Json;
             namespace test;

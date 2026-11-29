@@ -9,11 +9,9 @@ public class BannedApiAnalyzersShould(PackageFixture fixture, ITestOutputHelper 
     [Fact]
     [RuleDoc("RS0031", "The list of banned symbols contains a duplicate",
         HelpLink = "https://github.com/dotnet/roslyn/blob/main/src/RoslynAnalyzers/Microsoft.CodeAnalysis.BannedApiAnalyzers/BannedApiAnalyzers.Help.md")]
-    public async Task ReportDuplicateBannedSymbolEntry()
+    public async Task ReportSymbolAlreadyBannedByThePackageAsDuplicate()
     {
         using var project = await CreateProjectBuilderAsync(additionalFiles: ["BannedSymbols.txt"]);
-        // P:System.DateTime.Now is already in the package's BannedSymbols.NonUtcDates.txt — adding it
-        // again in a second file triggers RS0031.
         await project.AddFileAsync("BannedSymbols.txt", "P:System.DateTime.Now;Duplicate entry");
         await project.AddFileAsync("sample.cs", "class Program { static int Main() => 0; }");
         var buildOutput = await project.BuildAndGetOutputAsync();
@@ -98,7 +96,6 @@ public class BannedApiAnalyzersShould(PackageFixture fixture, ITestOutputHelper 
     {
         using var project = await CreateProjectBuilderAsync();
 
-        // Replace with Math.Round(0.4, MidpointRounding.ToZero)
         await project.AddFileAsync("sample.cs", "_ = Math.Round(0.4);");
         var buildOutput = await project.BuildAndGetOutputAsync();
 
@@ -120,7 +117,6 @@ public class BannedApiAnalyzersShould(PackageFixture fixture, ITestOutputHelper 
     {
         using var project = await CreateProjectBuilderAsync();
 
-        // Replace with CultureInfo.GetCultureInfo("en-UK")
         await project.AddFileAsync("sample.cs", """_ = new System.Globalization.CultureInfo("en-UK");""");
         var buildOutput = await project.BuildAndGetOutputAsync();
 
@@ -176,10 +172,6 @@ public class BannedApiAnalyzersShould(PackageFixture fixture, ITestOutputHelper 
         HelpLink = "https://github.com/dotnet/roslyn/blob/main/src/RoslynAnalyzers/Microsoft.CodeAnalysis.BannedApiAnalyzers/BannedApiAnalyzers.Help.md")]
     public async Task ProhibitExternalAccessToInternalSymbolsOutsideRestrictedNamespace()
     {
-        // A referenced library grants InternalsVisibleTo to the consumer (so GivesAccessTo is true and the
-        // consumer can compile against the internal), but uses [RestrictedInternalsVisibleTo] to allow only
-        // the "Lib.Api" namespace. The internal type lives in "Lib.Internal", so the consumer accessing it
-        // from a referenced assembly outside the allowed namespace fires RS0035.
         using var project = new ProjectBuilder(Fixture, TestOutputHelper);
 
         await project.AddFileAsync("lib/lib.csproj",

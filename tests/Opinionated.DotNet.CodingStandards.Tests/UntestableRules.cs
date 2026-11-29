@@ -289,17 +289,6 @@ namespace Opinionated.DotNet.CodingStandards.Tests;
         expression can trigger S3216 regardless of code pattern, editorconfig severity, or
         OutputType=Library. Genuine structural untestable on this harness.
         """)]
-[RuleDoc("S6802", "Using lambda expressions in loops should be avoided in Blazor markup section",
-    HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-6802/",
-    Untestable = """
-        S6802 (BlazorQuerySelectorHtmlId) targets lambda expressions in Blazor markup — it requires a
-        Razor component file (.razor) parsed by the Blazor source-generator, which is not present in the
-        test harness's plain C# project. Additionally, the rule is registered with Enabled: false in the
-        SonarAnalyzer.CSharp assembly (DiagnosticSeverity.Info, IsEnabledByDefault=false), so even with
-        severity=warning the diagnostic suppression logic prevents it from surfacing in build SARIF.
-        Both the Blazor-markup precondition and the IsEnabledByDefault gate independently make this rule
-        untestable in a standard .csproj build harness.
-        """)]
 [RuleDoc("S4792", "Configuring loggers is security-sensitive",
     HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-4792/",
     Untestable = """
