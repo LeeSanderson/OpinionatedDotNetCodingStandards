@@ -7,6 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.0.0]
+
+### Breaking changes
+
+- Code comments are now reported by default. The package bundles NoComments.Analyzers, and
+  its four rules (NOC0001–NOC0004) are enforced as **warnings**. With warnings treated as
+  errors, a project that contains `//`, `/* */`, `///` or Razor `@* *@` comments no longer
+  builds after the upgrade.
+- `///` documentation comments are reported as NOC0003. The package still turns on
+  `GenerateDocumentationFile`, because IDE0005 needs it at build time.
+- NoComments.Analyzers needs Visual Studio 17.14 or later, or .NET SDK 9.0.300 or later.
+
+#### Upgrading from 0.x
+
+To remove all C# comments automatically, run:
+
+```shell
+dotnet format analyzers --diagnostics NOC0001 NOC0002 NOC0003
+```
+
+To keep the v0.0.23 build behaviour instead, downgrade the four rules to suggestions with
+this global analyzer config:
+
+```ini
+is_global = true
+global_level = 1
+
+dotnet_diagnostic.NOC0001.severity = suggestion
+dotnet_diagnostic.NOC0002.severity = suggestion
+dotnet_diagnostic.NOC0003.severity = suggestion
+dotnet_diagnostic.NOC0004.severity = suggestion
+```
+
+Save it as a file named `.globalconfig` in the project root (next to the `.csproj`), where the
+.NET SDK picks it up automatically. If you put it anywhere else, register it in your project
+file or a `Directory.Build.props`:
+
+```xml
+<ItemGroup>
+  <GlobalAnalyzerConfigFiles Include="path/to/NoComments.globalconfig" />
+</ItemGroup>
+```
+
+`.editorconfig` section severity and `#pragma warning disable` do not work for NOC0004. Only a
+global config like the one above can change its severity. See "No comments
+(NoComments.Analyzers)" in the package README for the full guidance, including how to
+downgrade single rules.
+
+### Added
+
+- Added NoComments.Analyzers 0.1.0 as the sixth bundled analyzer package, with these rules
+  enforced as **warnings**:
+  - `NOC0001`: single-line comments (`//`).
+  - `NOC0002`: multi-line comments (`/* */`).
+  - `NOC0003`: documentation comments (`///`).
+  - `NOC0004`: Razor comments (`@* *@`).
+- We strongly recommend keeping these rules on, especially in codebases written largely by AI
+  agents. They stop tautological and stale comments, comments used as excuses for hacky code,
+  and detailed decision records that belong in ADRs outside the code.
+
+### Changed
+
+- `S6802` (avoid lambda expressions in loops in Blazor markup) is now covered by a test. It was
+  previously listed as untestable, but it fires in a Razor component that uses an `@onclick`
+  lambda inside `@foreach`. Its severity is unchanged.
+- The overlapping Sonar rules `S125`, `S1134` and `S1135` are unchanged, so a project that
+  downgrades the NoComments rules gets the same results as on v0.0.23.
+
 ## [v0.0.23]
 
 ### Changed
