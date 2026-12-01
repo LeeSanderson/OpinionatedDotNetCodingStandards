@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.0.1]
+
+### Changed
+
+- Bumped Meziantou.Analyzer from 3.0.342 to 3.0.344.
+
 ## [v1.0.0]
 
 ### Breaking changes
