@@ -504,7 +504,7 @@ Rules set to `none` or `silent` are omitted.
 | `S1066` | Mergeable "if" statements should be combined | warning | [docs](https://rules.sonarsource.com/csharp/RSPEC-1066/) |
 | `S1067` | Expressions should not be too complex | warning | [docs](https://rules.sonarsource.com/csharp/RSPEC-1067/) |
 | `S107` | Methods should not have too many parameters | warning | [docs](https://rules.sonarsource.com/csharp/RSPEC-107/) |
-| `S1075` | URIs should not be hardcoded | warning | [docs](https://rules.sonarsource.com/csharp/RSPEC-1075/) |
+| `S1075` | Paths to user home directories should not be hardcoded | warning | [docs](https://rules.sonarsource.com/csharp/RSPEC-1075/) |
 | `S108` | Nested blocks of code should not be left empty | warning | [docs](https://rules.sonarsource.com/csharp/RSPEC-108/) |
 | `S109` | Magic numbers should not be used | warning | [docs](https://rules.sonarsource.com/csharp/RSPEC-109/) |
 | `S110` | Inheritance tree of classes should not be too deep | warning | [docs](https://rules.sonarsource.com/csharp/RSPEC-110/) |
@@ -854,6 +854,7 @@ Rules set to `none` or `silent` are omitted.
 | `S9414` | Local variable declarations and assignments should be joined | warning | [docs](https://rules.sonarsource.com/csharp/RSPEC-9414/) |
 | `S9415` | Local functions should be marked "static" when they don't capture variables | warning | [docs](https://rules.sonarsource.com/csharp/RSPEC-9415/) |
 | `S9422` | Lock object fields should use "System.Threading.Lock" type | warning | [docs](https://rules.sonarsource.com/csharp/RSPEC-9422/) |
+| `S9426` | Available cancellation tokens should be passed to "await foreach" via "WithCancellation" | warning | [docs](https://rules.sonarsource.com/csharp/RSPEC-9426/) |
 
 ## StyleCop.Analyzers.Unstable
 
