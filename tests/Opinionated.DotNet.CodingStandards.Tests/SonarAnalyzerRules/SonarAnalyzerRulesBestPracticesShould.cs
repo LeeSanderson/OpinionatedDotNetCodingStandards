@@ -82,7 +82,7 @@ public class SonarAnalyzerRulesBestPracticesShould(PackageFixture fixture, ITest
     }
 
     [Fact]
-    [RuleDoc("S1075", "URIs should not be hardcoded",
+    [RuleDoc("S1075", "Paths to user home directories should not be hardcoded",
         HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-1075/")]
     public async Task ProhibitHardcodedUris()
     {
