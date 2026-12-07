@@ -46,7 +46,7 @@ dotnet_diagnostic.S1067.severity = warning
 # Enabled: False, Severity: warning
 dotnet_diagnostic.S107.severity = warning
 
-# S1075: URIs should not be hardcoded
+# S1075: Paths to user home directories should not be hardcoded
 # Enabled: True, Severity: warning
 dotnet_diagnostic.S1075.severity = warning
 
@@ -1841,6 +1841,10 @@ dotnet_diagnostic.S9415.severity = warning
 # S9422: Lock object fields should use "System.Threading.Lock" type
 # Enabled: True, Severity: warning
 dotnet_diagnostic.S9422.severity = warning
+
+# S9426: Available cancellation tokens should be passed to "await foreach" via "WithCancellation"
+# Enabled: True, Severity: warning
+dotnet_diagnostic.S9426.severity = warning
 
 # S9999-cpd: Copy-paste token calculator
 # Enabled: True, Severity: warning
