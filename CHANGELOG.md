@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.0.2]
+
+### Added
+
+- `S9426` (pass available cancellation tokens to `await foreach` via `WithCancellation`) is
+  enforced as a **warning**. It reports an `await foreach` over an `IAsyncEnumerable<T>` that does
+  not call `.WithCancellation(token)` when a `CancellationToken` is in scope.
+
+### Changed
+
+- Bumped SonarAnalyzer.CSharp from 10.37.0.15768 to 10.38.0.16364.
+- Sonar 10.38 renamed `S1075` from "URIs should not be hardcoded" to "Paths to user home
+  directories should not be hardcoded". It still reports the hardcoded URI that this package's
+  test uses, so the rule still applies. It stays a **warning**.
+
 ## [v1.0.1]
 
 ### Changed
