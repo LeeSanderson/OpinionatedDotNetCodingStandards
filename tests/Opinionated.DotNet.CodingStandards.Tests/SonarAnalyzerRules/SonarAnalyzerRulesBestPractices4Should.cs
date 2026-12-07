@@ -316,4 +316,37 @@ public class SonarAnalyzerRulesBestPractices4Should(PackageFixture fixture, ITes
 
         buildOutput.HasError("S9422").ShouldBeTrue();
     }
+
+    [Fact]
+    [RuleDoc("S9426", "Available cancellation tokens should be passed to \"await foreach\" via \"WithCancellation\"",
+        HelpLink = "https://rules.sonarsource.com/csharp/RSPEC-9426/")]
+    public async Task PassCancellationTokenToAwaitForeach()
+    {
+        using var project = await CreateProjectBuilderAsync();
+        await project.AddFileAsync("Program.cs", """
+            namespace test;
+            using System.Collections.Generic;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            public class Consumer
+            {
+                public async Task<int> SumAsync(IAsyncEnumerable<int> source, CancellationToken cancellationToken)
+                {
+                    var total = 0;
+                    await foreach (var item in source)
+                    {
+                        total += item;
+                    }
+
+                    return total;
+                }
+            }
+
+            public static class Program { public static int Main() => 0; }
+            """);
+        var buildOutput = await project.BuildAndGetOutputAsync();
+
+        buildOutput.HasError("S9426").ShouldBeTrue();
+    }
 }
