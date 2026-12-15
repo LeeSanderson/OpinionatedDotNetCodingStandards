@@ -663,4 +663,31 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
 
         buildOutput.HasError("MA0246").ShouldBeTrue();
     }
+
+    [Fact]
+    [RuleDoc("MA0247", "MemberNotNull attribute has no effect",
+        HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0247.md")]
+    public async Task ProhibitIneffectiveMemberNotNullAttribute()
+    {
+        using var project = await CreateProjectBuilderAsync();
+        await project.AddFileAsync("Program.cs", """
+            using System.Diagnostics.CodeAnalysis;
+            namespace test;
+            public sealed class Holder
+            {
+                private string? _value;
+
+                [MemberNotNull(nameof(_value))]
+                public static void Init()
+                {
+                }
+
+                public string? Value => _value;
+            }
+            public static class Program { public static int Main() => 0; }
+            """);
+        var buildOutput = await project.BuildAndGetOutputAsync();
+
+        buildOutput.HasError("MA0247").ShouldBeTrue();
+    }
 }
