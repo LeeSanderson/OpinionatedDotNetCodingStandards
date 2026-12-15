@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.0.3]
+
+### Added
+
+- `MA0246` (conditional nullable attribute requires a member that returns `bool`) is enforced as
+  a **warning**. It reports `[NotNullWhen]`, `[MaybeNullWhen]` or `[MemberNotNullWhen]` on a
+  member that does not return `bool`.
+- `MA0247` (`MemberNotNull` attribute has no effect) is enforced as a **warning**. It reports a
+  `[MemberNotNull]` that names no member, or a static method that names an instance member.
+- `MA0248` (`DoesNotReturnIf` attribute requires a `bool` parameter) is enforced as a
+  **warning**. It reports `[DoesNotReturnIf]` on a parameter that is not a `bool`.
+
+### Changed
+
+- Bumped Meziantou.Analyzer from 3.0.344 to 3.0.357.
+- Bumped Microsoft.CodeAnalysis.NetAnalyzers from 11.0.100 to 11.0.101.
+
 ## [v1.0.2]
 
 ### Added
