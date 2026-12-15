@@ -130,6 +130,9 @@ Rules set to `none` or `silent` are omitted.
 | `MA0243` | Use an escape sequence for invisible characters | warning | [docs](https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0243.md) |
 | `MA0244` | Use a decimal literal instead of converting a floating-point constant to decimal | warning | [docs](https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0244.md) |
 | `MA0245` | Review the conversion of a floating-point value to decimal | warning | [docs](https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0245.md) |
+| `MA0246` | Conditional nullable attribute requires a member that returns bool | warning | [docs](https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0246.md) |
+| `MA0247` | MemberNotNull attribute has no effect | warning | [docs](https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0247.md) |
+| `MA0248` | DoesNotReturnIf attribute requires a bool parameter | warning | [docs](https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0248.md) |
 
 ## Microsoft.CodeAnalysis.BannedApiAnalyzers
 

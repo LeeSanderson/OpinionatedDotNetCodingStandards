@@ -643,4 +643,71 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
 
         buildOutput.HasError("MA0245").ShouldBeTrue();
     }
+
+    [Fact]
+    [RuleDoc("MA0246", "Conditional nullable attribute requires a member that returns bool",
+        HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0246.md")]
+    public async Task RequireBoolReturnForConditionalNullableAttribute()
+    {
+        using var project = await CreateProjectBuilderAsync();
+        await project.AddFileAsync("Program.cs", """
+            using System.Diagnostics.CodeAnalysis;
+            namespace test;
+            public static class Lookup
+            {
+                public static void Find([NotNullWhen(true)] out string? value) => value = null;
+            }
+            public static class Program { public static int Main() => 0; }
+            """);
+        var buildOutput = await project.BuildAndGetOutputAsync();
+
+        buildOutput.HasError("MA0246").ShouldBeTrue();
+    }
+
+    [Fact]
+    [RuleDoc("MA0247", "MemberNotNull attribute has no effect",
+        HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0247.md")]
+    public async Task ProhibitIneffectiveMemberNotNullAttribute()
+    {
+        using var project = await CreateProjectBuilderAsync();
+        await project.AddFileAsync("Program.cs", """
+            using System.Diagnostics.CodeAnalysis;
+            namespace test;
+            public sealed class Holder
+            {
+                private string? _value;
+
+                [MemberNotNull(nameof(_value))]
+                public static void Init()
+                {
+                }
+
+                public string? Value => _value;
+            }
+            public static class Program { public static int Main() => 0; }
+            """);
+        var buildOutput = await project.BuildAndGetOutputAsync();
+
+        buildOutput.HasError("MA0247").ShouldBeTrue();
+    }
+
+    [Fact]
+    [RuleDoc("MA0248", "DoesNotReturnIf attribute requires a bool parameter",
+        HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0248.md")]
+    public async Task RequireBoolParameterForDoesNotReturnIfAttribute()
+    {
+        using var project = await CreateProjectBuilderAsync();
+        await project.AddFileAsync("Program.cs", """
+            using System.Diagnostics.CodeAnalysis;
+            namespace test;
+            public static class Guard
+            {
+                public static int Check([DoesNotReturnIf(false)] int value) => value;
+            }
+            public static class Program { public static int Main() => 0; }
+            """);
+        var buildOutput = await project.BuildAndGetOutputAsync();
+
+        buildOutput.HasError("MA0248").ShouldBeTrue();
+    }
 }
