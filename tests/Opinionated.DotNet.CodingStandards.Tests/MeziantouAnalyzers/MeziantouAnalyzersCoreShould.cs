@@ -643,4 +643,24 @@ public class MeziantouAnalyzersCoreShould(PackageFixture fixture, ITestOutputHel
 
         buildOutput.HasError("MA0245").ShouldBeTrue();
     }
+
+    [Fact]
+    [RuleDoc("MA0246", "Conditional nullable attribute requires a member that returns bool",
+        HelpLink = "https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0246.md")]
+    public async Task RequireBoolReturnForConditionalNullableAttribute()
+    {
+        using var project = await CreateProjectBuilderAsync();
+        await project.AddFileAsync("Program.cs", """
+            using System.Diagnostics.CodeAnalysis;
+            namespace test;
+            public static class Lookup
+            {
+                public static void Find([NotNullWhen(true)] out string? value) => value = null;
+            }
+            public static class Program { public static int Main() => 0; }
+            """);
+        var buildOutput = await project.BuildAndGetOutputAsync();
+
+        buildOutput.HasError("MA0246").ShouldBeTrue();
+    }
 }
