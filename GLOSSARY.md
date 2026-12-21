@@ -155,6 +155,11 @@ _Avoid_: spec, epic
 One independently implementable slice of a **PRD**, such as covering one **Added rule**.
 _Avoid_: task, story, issue
 
+**Factory**:
+The unattended automation that carries an **Analyzer bump** or a **Lightweight bump** from
+detection to merge (and, for an **Analyzer bump**, to **Release**) without a human.
+_Avoid_: bot, pipeline, CI
+
 **Release**:
 A patch version of the **Package**, tagged and published to NuGet.org with a matching changelog
 entry.
