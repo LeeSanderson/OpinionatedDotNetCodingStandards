@@ -45,11 +45,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Sandbox.ps1')
 Import-Module (Join-Path $PSScriptRoot 'Factory.psm1') -Force
 
-foreach ($name in 'FACTORY_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN') {
-    if (-not [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($name))) {
-        throw "$name is set. A Claude step must receive only CLAUDE_CODE_OAUTH_TOKEN (ADR 0001)."
-    }
-}
+Assert-ClaudeStepEnvironment
 if ([string]::IsNullOrWhiteSpace($env:CLAUDE_CODE_OAUTH_TOKEN)) {
     throw 'CLAUDE_CODE_OAUTH_TOKEN is not set. Release notes run Claude Code with it.'
 }
@@ -61,24 +57,6 @@ $map = Get-Content -LiteralPath $MapPath -Raw | ConvertFrom-Json
 $template = Get-Content -LiteralPath $TemplatePath -Raw
 $outputFile = 'release-notes.md'
 
-# Claude runs as the sandbox user (Initialize-FactorySandbox.ps1), which can traverse the folders
-# above -Directory and write only -Directory itself.
-function Grant-SandboxDirectory {
-    param([string] $Directory)
-
-    $user = $env:FACTORY_SANDBOX_USER
-    if ([string]::IsNullOrWhiteSpace($user)) {
-        return
-    }
-    $parent = Split-Path -Parent $Directory
-    while ($parent -and $parent -ne '/') {
-        & sudo setfacl --modify "u:${user}:x" $parent
-        if ($LASTEXITCODE -ne 0) { throw "setfacl on '$parent' failed with exit code $LASTEXITCODE." }
-        $parent = Split-Path -Parent $parent
-    }
-    & sudo setfacl --modify "u:${user}:rwx" $Directory
-    if ($LASTEXITCODE -ne 0) { throw "setfacl on '$Directory' failed with exit code $LASTEXITCODE." }
-}
 $summary = [System.Collections.Generic.List[string]]::new()
 $summary.Add('## Release notes (Claude)')
 $summary.Add('')
@@ -95,7 +73,10 @@ foreach ($bump in @($state.analyzers) | Sort-Object -Property name) {
         $prompt = New-ReleaseNotePrompt -Template $template -Source $source -AddedRule $added -OutputFile $outputFile
         Set-Content -LiteralPath (Join-Path $directory 'prompt.md') -Value $prompt -NoNewline
 
-        Grant-SandboxDirectory -Directory (Resolve-Path -LiteralPath $directory).ProviderPath
+        # The sandbox user (Initialize-FactorySandbox.ps1 -SkipWorkspace) may write only this folder.
+        if ($env:FACTORY_SANDBOX_USER) {
+            Grant-FactorySandboxAccess -Path (Resolve-Path -LiteralPath $directory).ProviderPath -Acl "u:$($env:FACTORY_SANDBOX_USER):rwx"
+        }
 
         Write-Host "Running Claude Code ($Model) for $($source.Name) $($source.From) -> $($source.To); WebFetch on $($source.Domain -join ', ')."
         Push-Location -LiteralPath $directory
@@ -110,6 +91,7 @@ foreach ($bump in @($state.analyzers) | Sort-Object -Property name) {
         }
         finally {
             Pop-Location
+            Stop-FactorySandboxProcess
         }
         if (-not $result.Completed) {
             throw "Claude Code did not finish ($($result.Subtype)): $($result.Summary)"

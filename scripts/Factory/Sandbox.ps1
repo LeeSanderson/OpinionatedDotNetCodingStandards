@@ -4,22 +4,75 @@
 # file after Actions.ps1. Nothing here is unit tested; ConvertFrom-ClaudeResult in Factory.psm1 is.
 #
 # ADR 0001: a Claude step must never see FACTORY_TOKEN or a git credential. A job that loops
-# over Tickets has to hold FACTORY_TOKEN in the same step as Claude, and a child process can read
-# its parent's /proc/<pid>/environ. So on the runner, Initialize-FactorySandbox.ps1 creates a
-# separate user (FACTORY_SANDBOX_USER) and every untrusted command runs as that user through
-# sudo, with an environment built from scratch. That user can write the checkout but not .git,
-# and it cannot read the runner user's processes. Without FACTORY_SANDBOX_USER (a local run), the
-# command runs as the current user with the secret variables removed from its environment only.
+# over Tickets has to hold FACTORY_TOKEN in the same step as Claude, a later step of the prepare
+# job pushes with it, and a process can read the environment of any process of its own user. So on
+# the runner, Initialize-FactorySandbox.ps1 creates a separate user (FACTORY_SANDBOX_USER) and
+# every untrusted command runs as that user through sudo, with an environment built from scratch.
+# That user can write only what it is granted (the checkout without .git, or one temp folder), and
+# it cannot read the runner user's processes, $GITHUB_ENV or ~/.gitconfig. Without
+# FACTORY_SANDBOX_USER (a local run), the command runs as the current user with the secret
+# variables removed from its environment only.
 
 Set-StrictMode -Version Latest
 
-# Never passed to untrusted work. GIT_CONFIG_* carries FACTORY_TOKEN inside
-# Invoke-WithFactoryGitCredential.
+# Never passed to untrusted work. Every GIT_CONFIG_* variable is removed too (Get-FactorySecretVariable):
+# Invoke-WithFactoryGitCredential carries FACTORY_TOKEN in one of them.
 $script:FactorySecretVariables = @(
     'FACTORY_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY',
     'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_URL',
-    'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'GIT_ASKPASS', 'SSH_AUTH_SOCK'
+    'GIT_CONFIG_COUNT', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_ASKPASS', 'SSH_AUTH_SOCK'
 )
+
+function Get-FactorySecretVariable {
+    @($script:FactorySecretVariables) + @(Get-ChildItem env: | Where-Object Name -Match '^GIT_CONFIG_(KEY|VALUE)_\d+$' | ForEach-Object Name) |
+        Select-Object -Unique
+}
+
+# A Claude step's own environment must hold no GitHub token: only CLAUDE_CODE_OAUTH_TOKEN (ADR 0001).
+function Assert-ClaudeStepEnvironment {
+    foreach ($name in 'FACTORY_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN') {
+        if (-not [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($name))) {
+            throw "$name is set. A Claude step must receive only CLAUDE_CODE_OAUTH_TOKEN (ADR 0001)."
+        }
+    }
+}
+
+# Lets the sandbox user traverse (not list) every folder above -Path, then applies the setfacl
+# entries in -Acl to -Path (with -Recurse, to everything under it).
+function Grant-FactorySandboxAccess {
+    param(
+        [Parameter(Mandatory)] [string] $Path,
+        [Parameter(Mandatory)] [string] $Acl,
+        [string] $User = $env:FACTORY_SANDBOX_USER,
+        [switch] $Recurse
+    )
+
+    if ([string]::IsNullOrWhiteSpace($User)) {
+        throw 'No sandbox user: run Initialize-FactorySandbox.ps1 first.'
+    }
+    $parent = Split-Path -Parent $Path
+    while ($parent -and $parent -ne '/') {
+        Invoke-Native sudo setfacl --modify "u:${User}:x" $parent | Out-Null
+        $parent = Split-Path -Parent $parent
+    }
+    $recursive = if ($Recurse) { @('--recursive') } else { @() }
+    Invoke-Native sudo setfacl @recursive --modify $Acl $Path | Out-Null
+}
+
+# Kills every process the sandbox user still runs (build servers, anything Claude or its build
+# left behind), so nothing it started can change the checkout after the checks have looked at it.
+function Stop-FactorySandboxProcess {
+    $user = $env:FACTORY_SANDBOX_USER
+    if ([string]::IsNullOrWhiteSpace($user)) {
+        return
+    }
+    & sudo -n pkill -KILL -u $user
+    # pkill exits 1 when no process matched.
+    if ($LASTEXITCODE -gt 1) {
+        throw "'sudo pkill -u $user' failed with exit code $LASTEXITCODE."
+    }
+    $global:LASTEXITCODE = 0
+}
 
 # Non-secret settings the sandboxed command keeps.
 $script:FactorySandboxPassThrough = @(
@@ -42,7 +95,8 @@ function Invoke-FactorySandbox {
 
     $user = $env:FACTORY_SANDBOX_USER
     $saved = @{}
-    $names = @($script:FactorySecretVariables) + @($Environment.Keys)
+    $secrets = @(Get-FactorySecretVariable)
+    $names = $secrets + @($Environment.Keys)
     foreach ($name in $names | Select-Object -Unique) {
         $saved[$name] = [Environment]::GetEnvironmentVariable($name)
         [Environment]::SetEnvironmentVariable($name, $null)
@@ -65,7 +119,7 @@ function Invoke-FactorySandbox {
         }
         # env -u drops the secrets even if sudoers keeps the caller's environment; PATH is set
         # here because sudo's secure_path would otherwise replace it.
-        $command += @('--', '/usr/bin/env') + @($script:FactorySecretVariables | Where-Object { -not $Environment.ContainsKey($_) } | ForEach-Object { '-u'; $_ }) + "PATH=$env:PATH"
+        $command += @('--', '/usr/bin/env') + @($secrets | Where-Object { -not $Environment.ContainsKey($_) } | ForEach-Object { '-u'; $_ }) + "PATH=$env:PATH"
         if ($TimeoutMinutes -gt 0) {
             $command += @('timeout', '--kill-after=60', "$($TimeoutMinutes)m")
         }
