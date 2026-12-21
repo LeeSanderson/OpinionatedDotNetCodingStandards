@@ -1,74 +1,77 @@
 # Good and Bad Tests
 
-A well-structured .NET test suite uses **xUnit** with an assertion library, a mocking library used only at boundaries, and (optionally) snapshot testing for rich output. Tests are conventionally named `{Class}Should.{Behavior}` (e.g. `ImportCommandHandlerShould.SkipDownloadWhenOutputAlreadyExists`).
-
 ## Good Tests
 
-**Integration-style**: Drive a command handler through its public `RunAsync` entry point with mocked system boundaries (`IFileSystem`, a clock, an external client), then assert on the observable side-effect — the content captured by the faked file system.
+**Integration-style**: Test through real interfaces, not mocks of internal parts.
 
-```csharp
-// GOOD: drives the handler through its public entry point
-[Fact]
-public async Task ProducesOutputWhenNoneExists()
-{
-    var result = await ExecuteHandler();
-
-    result.Should().Be(ExitCodes.Success);
-    await Verify(_fakeFileSystem.GetContent(OutputPath));
-}
+```typescript
+// GOOD: Tests observable behavior
+test("user can checkout with valid cart", async () => {
+  const cart = createCart();
+  cart.add(product);
+  const result = await checkout(cart, paymentMethod);
+  expect(result.status).toBe("confirmed");
+});
 ```
 
 Characteristics:
 
-- Calls the real handler's `RunAsync` — no internal types mocked
-- Mocks only the system boundaries (clock, file system, external client)
-- Asserts on the content actually written (e.g. via a `Verify` snapshot), not on which collaborators were called
-- Would survive a refactor that splits or merges private helpers
-
-For pure parsers/calculators, feed real fixture input and assert on the returned result. A parser is a deep module — drive it through `Parse`, not its private helpers.
-
-```csharp
-// GOOD: exercises the real parser, asserts on the parsed result
-[Fact]
-public async Task ParsesAllItems()
-{
-    var result = await new ItemParser().Parse(FixtureData.SamplePayload);
-
-    result.Items.Should().HaveCount(8);
-}
-```
+- Tests behavior users/callers care about
+- Uses public API only
+- Survives internal refactors
+- Describes WHAT, not HOW
+- One logical assertion per test
 
 ## Bad Tests
 
-**Implementation-detail tests**: Coupled to internal collaborators or the way the handler is wired together.
+**Implementation-detail tests**: Coupled to internal structure.
 
-```csharp
-// BAD: asserts on how many times an internal collaborator was called
-[Fact]
-public async Task Import_CallsClientForEachPage()
-{
-    await ExecuteHandler();
-
-    await _fakeClient.Received(2)
-        .ListItemUrls(Arg.Any<DateOnly>(), Arg.Any<DateOnly>());
-}
+```typescript
+// BAD: Tests implementation details
+test("checkout calls paymentService.process", async () => {
+  const mockPayment = jest.mock(paymentService);
+  await checkout(cart, payment);
+  expect(mockPayment.process).toHaveBeenCalledWith(cart.total);
+});
 ```
 
 Red flags:
 
-- Asserts on call counts/arguments of an internal collaborator (`Received(2)`, `DidNotReceive()` on something that *isn't* a true system boundary)
-- Test name describes HOW (calls the client twice) not WHAT (imports the missing items)
-- Test breaks if the handler switches from per-page iteration to a single-range call, even though the produced output is identical
+- Mocking internal collaborators
+- Testing private methods
+- Asserting on call counts/order
+- Test breaks when refactoring without behavior change
+- Test name describes HOW not WHAT
+- Verifying through external means instead of interface
 
-```csharp
-// BAD: bypasses the handler to verify behavior
-[Fact]
-public async Task Import_ParsesItemsCorrectly()
-{
-    var parser = new ItemParser();
-    var result = await parser.Parse(FixtureData.SamplePayload);
-    result.Items.Should().HaveCount(8);
-}
+```typescript
+// BAD: Bypasses interface to verify
+test("createUser saves to database", async () => {
+  await createUser({ name: "Alice" });
+  const row = await db.query("SELECT * FROM users WHERE name = ?", ["Alice"]);
+  expect(row).toBeDefined();
+});
+
+// GOOD: Verifies through interface
+test("createUser makes user retrievable", async () => {
+  const user = await createUser({ name: "Alice" });
+  const retrieved = await getUser(user.id);
+  expect(retrieved.name).toBe("Alice");
+});
 ```
 
-This is fine **as a parser test**, but not as an "Import" test — verify the handler's behavior through the output it produces, not by independently invoking the parser.
+**Tautological tests**: Expected value restates the implementation, so the test passes by construction.
+
+```typescript
+// BAD: Expected value is recomputed the way the code computes it
+test("calculateTotal sums line items", () => {
+  const items = [{ price: 10 }, { price: 5 }];
+  const expected = items.reduce((sum, i) => sum + i.price, 0);
+  expect(calculateTotal(items)).toBe(expected);
+});
+
+// GOOD: Expected value is an independent, known literal
+test("calculateTotal sums line items", () => {
+  expect(calculateTotal([{ price: 10 }, { price: 5 }])).toBe(15);
+});
+```

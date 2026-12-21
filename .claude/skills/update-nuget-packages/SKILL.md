@@ -1,6 +1,6 @@
 ---
 name: update-nuget-packages
-description: Check NuGet packages for newer versions. For the six owned analyzer packages, autonomously drive the entire release end-to-end — PRD and issues, /implementation, cleanup, changelog, PR with auto-merge, tag, and a published NuGet release. For any other package (e.g. xunit, Shouldly, CliWrap, Microsoft.NET.Test.Sdk), take a lightweight path instead — update the version reference, build, test, and commit directly, with no PRD or release. Use when the user wants to bump NuGet dependencies (analyzer or not) or asks "are there any NuGet updates?".
+description: Check NuGet packages for newer versions. For the six owned analyzer packages, autonomously drive the entire release end-to-end — PRD and issues, /implement-spec, cleanup, changelog, PR with auto-merge, tag, and a published NuGet release. For any other package (e.g. xunit, Shouldly, CliWrap, Microsoft.NET.Test.Sdk), take a lightweight path instead — update the version reference, build, test, and commit directly, with no PRD or release. Use when the user wants to bump NuGet dependencies (analyzer or not) or asks "are there any NuGet updates?".
 ---
 
 # Update NuGet Packages
@@ -9,8 +9,8 @@ This skill has two paths — see "Choosing a path" immediately below before doin
 
 **PATH = full** — for the six analyzer packages this skill fully owns. Check them for new
 versions and, if any are found, run the whole release lifecycle autonomously: apply the version
-bump, regenerate editorconfigs, write a PRD and per-rule issues, implement them via
-`/implementation`, clean up, update the changelog, open a PR, merge it once it's green, and cut +
+bump, regenerate editorconfigs, open a PRD issue with per-rule sub-issues, implement them via
+`/implement-spec`, confirm they are closed, update the changelog, open a PR, merge it once it's green, and cut +
 publish the new patch release.
 
 **PATH = lightweight** — for every other package (e.g. `xunit`, `Shouldly`, `CliWrap`,
@@ -68,8 +68,8 @@ checkpoints that remain are the ones spelled out below, not a general "pause and
 
 - Step 10's commit is **local only** — nothing is pushed until step 12.5, so up to that point a
   human still has a natural window to `git reset`/inspect before anything becomes visible upstream.
-- Step 11 only continues into step 12 on an unambiguous, fully-successful `/implementation` run
-  (every targeted issue `done`, none failed/skipped/blocked). Anything less and the run stops and
+- Step 11 only continues into step 12 on an unambiguous, fully-successful `/implement-spec` run
+  (every sub-issue of the PRD closed as completed). Anything less and the run stops and
   reports — it does not guess or partially proceed.
 - Steps 12.6, 12.8, and 12.9 each have a **stop-and-notify-loudly** condition (PR won't merge,
   `New-ReleaseTag.ps1` fails, the release workflow fails). None of those are ever silently retried,
@@ -89,9 +89,14 @@ Set `ON_FEATURE_BRANCH = true` when the result is anything other than `main` or 
 
 **Active PRD:**
 
-List `issues/` (excluding `issues/done/`) and look for any `.md` file whose name begins with `prd` (e.g. `issues/prd.md`, `issues/prd-add-logging-rules.md`).
+PRDs and tickets are GitHub issues — see `docs/agents/issue-tracker.md`. When the current branch
+matches `feat/<N>-<slug>`, check whether `#N` is an open PRD:
 
-Set `ACTIVE_PRD_EXISTS = true` and record the path as `ACTIVE_PRD_PATH` when such a file is found.
+```powershell
+gh issue view <N> --json number,title,state,labels
+```
+
+Set `ACTIVE_PRD_EXISTS = true` and record `ACTIVE_PRD = <N>` when it is `OPEN` and labelled `prd`.
 
 **Combined flag — extend mode:**
 
@@ -165,25 +170,27 @@ If `ANALYZER_OUTDATED` is empty but `OTHER_OUTDATED` is not, there is no PRD to 
 ## 3. Create and switch to a feature branch
 
 > **This step is skipped entirely when no updates were found in step 2.**
-> **This step is also skipped when `EXTEND_MODE` is true** — the work stays on the current feature branch, which already has a home for the new issues (`ACTIVE_PRD_PATH` from step 0).
+> **This step is also skipped when `EXTEND_MODE` is true** — the work stays on the current feature branch, whose PRD issue (`ACTIVE_PRD` from step 0) is the home for the new tickets.
 
-When `EXTEND_MODE` is **false** (i.e. we are on `main` or there is no active PRD), create a dedicated branch. The branch name must follow AGENTS.md's PRD-linked naming rule (`feat/<prd-slug>`) — not an ad hoc name — because `/implementation` derives the exact same branch name from the PRD path when it later implements these issues; a mismatch there would make it refuse to proceed.
+When `EXTEND_MODE` is **false** (i.e. we are on `main` or there is no active PRD), create the PRD issue first, then a dedicated branch named from it. The branch name must follow AGENTS.md's PRD-linked naming rule (`feat/<N>-<slug>`) — not an ad hoc name — because step 11 tells `/implement-spec` to use that branch as its integration branch, and AGENTS.md's unexpected-branch rule refuses work on a branch whose name doesn't match the PRD.
 
-1. **Decide the PRD path now** (step 8 will only need to write to it, not re-decide it): check whether any open PRD file exists in `issues/` (exclude `issues/done/`). If none, `ACTIVE_PRD_PATH = issues/prd.md`. If `issues/prd.md` already exists (a stray file with no active branch — unusual, but possible), `ACTIVE_PRD_PATH = issues/prd-update-YYYY-MM-DD.md` (today's date, from the `currentDate` system context or `Get-Date -Format "yyyy-MM-dd"`).
-2. Derive `<prd-slug>` from `ACTIVE_PRD_PATH` by stripping the `issues/` prefix and `.md` suffix, then set the branch name to `feat/<prd-slug>`.
-   Example: `issues/prd.md` → `feat/prd`; `issues/prd-update-2026-07-06.md` → `feat/prd-update-2026-07-06`.
+1. **Create the PRD issue now** with the title `Update analyzer packages YYYY-MM-DD` (today's
+   date, from the `currentDate` system context or `Get-Date -Format "yyyy-MM-dd"`), label `prd`,
+   and a placeholder body — step 8 fills in the body once the rule list is known:
+   ```powershell
+   gh issue create --title "Update analyzer packages YYYY-MM-DD" --label prd --body "Body written by /update-nuget-packages step 8."
+   ```
+   Record its number as `ACTIVE_PRD`. Before creating, check for an open `prd` issue with the same
+   title (`gh issue list --label prd --state open --search "<title> in:title"`) and reuse it rather
+   than creating a duplicate (a resumed run).
+2. Set the branch name to `feat/<ACTIVE_PRD>-update-analyzer-packages-YYYY-MM-DD` (the title in
+   kebab-case). Example: PRD #140 → `feat/140-update-analyzer-packages-2026-12-21`.
 3. Check whether the branch already exists:
    ```powershell
-   git show-ref --verify --quiet refs/heads/feat/<prd-slug>
+   git show-ref --verify --quiet refs/heads/<branch>
    ```
-4. If the branch **does not exist** → create it and switch:
-   ```powershell
-   git checkout -b feat/<prd-slug>
-   ```
-5. If the branch **already exists** (e.g. a prior run created it but the PRD wasn't committed) → switch to it without creating a duplicate:
-   ```powershell
-   git checkout feat/<prd-slug>
-   ```
+4. If the branch **does not exist** → `git checkout -b <branch>`.
+5. If the branch **already exists** (a resumed run) → `git checkout <branch>`.
 
 ## 4. Update version files
 
@@ -267,12 +274,14 @@ If the build fails because a newly-added rule fires on the repo's own code, the 
 
 ### When `EXTEND_MODE` is true — extend the existing PRD
 
-Read `ACTIVE_PRD_PATH`. Locate the two Markdown tables inside it:
+Read the body of `ACTIVE_PRD` (`gh issue view <ACTIVE_PRD> --json body --jq .body`). Locate the two Markdown tables inside it:
 
 - **`## Updated Packages`** table — append one new row per package that was bumped in this run.
 - **`## Newly Discovered Rules`** table — append one new row per rule added in this run.
 
-Do **not** alter any other section of the PRD. After editing, `ACTIVE_PRD_PATH` is still the PRD for step 9.
+Do **not** alter any other section of the PRD. Write the edited body back with
+`gh issue edit <ACTIVE_PRD> --body-file <temp file>` (write the file under the session scratchpad,
+not the repo). `ACTIVE_PRD` is still the PRD for step 9.
 
 If either table is missing from the active PRD (it may have been created by a different process), add the missing table immediately after the section heading.
 
@@ -280,7 +289,9 @@ Skip the rest of this step (the "create new PRD" path below).
 
 ### When `EXTEND_MODE` is false — create a new PRD
 
-Write to `ACTIVE_PRD_PATH` — already decided in step 3, alongside the branch name derived from it.
+Replace the placeholder body of `ACTIVE_PRD` (created in step 3) with
+`gh issue edit <ACTIVE_PRD> --body-file <temp file>`. Write the temp file under the session
+scratchpad, not the repo.
 
 Use this template (fill in the real package and rule data):
 
@@ -323,14 +334,14 @@ regenerate all analyzer editorconfigs, and add test coverage for each newly-disc
   `CheckNugetDependenciesMatchProps.cs` script enforces this).
 - `scripts/UpdateAnalyzerEditorConfigs.cs` is re-run after each package bump to pick up
   added/stale rule IDs in the editorconfig files.
-- Each new rule gets its own issue with guidance on how to write the test and which confounders
+- Each new rule gets its own issue with guidance on how to write the test and which preconditions
   to exhaust before marking a rule untestable.
 
 ## Testing Decisions
 
 - Each new rule needs exactly one `[RuleDoc]` attribute — either a method-level one on a
   `[Fact]` test, or a class-level one in `UntestableRules.cs`.
-- Before marking any rule untestable, exhaust the confounder playbook (see AGENTS.md and each
+- Before marking any rule untestable, exhaust the precondition checklist (see AGENTS.md and each
   per-rule issue).
 - Run new tests in isolation: `dotnet test --no-build -- --filter-method "*MyNewTest*"` (the test
   project runs on Microsoft.Testing.Platform, so filters go after a bare `--` and are glob-based;
@@ -388,16 +399,28 @@ If the target file is at or near 1000 lines, create a new split file following t
 
 Convert the rule description to PascalCase. For example, "Do not use string.Empty" → `ProhibitStringEmpty`.
 
-### Issue file
+### Ticket issue
 
-Number issues sequentially starting from the next available number (scan `issues/` for the highest `NNN-` prefix, then increment). Write each file at `issues/NNN-test-{RULEID-lowercase}.md`.
+Create one GitHub issue per uncovered rule, titled `Test {RULEID}`, labelled `ready-for-agent`, and
+attach it to the PRD as a sub-issue. Write the body to a temp file under the session scratchpad
+first, then:
 
-Use this template (substituting the real `ACTIVE_PRD_PATH` for the `Parent PRD` field):
+```powershell
+$url = gh issue create --title "Test {RULEID}" --label ready-for-agent --body-file <temp file>
+$n = ($url -split '/')[-1]
+$id = gh api repos/{owner}/{repo}/issues/$n --jq .id
+gh api --method POST repos/{owner}/{repo}/issues/<ACTIVE_PRD>/sub_issues -F sub_issue_id=$id
+```
+
+(`gh` 2.94+ can do this in one step with `gh issue create --parent <ACTIVE_PRD>`.) Record each
+ticket's number for the final ticket's blocking edges.
+
+Use this body template:
 
 ```markdown
-## Parent PRD
+## Parent
 
-`{ACTIVE_PRD_PATH}`
+#{ACTIVE_PRD}
 
 ## What to build
 
@@ -435,7 +458,7 @@ public async Task {SuggestedMethodName}()
 }
 ```
 
-## Confounder playbook (exhaust before marking untestable)
+## Precondition checklist (exhaust before marking untestable)
 
 Work through these in order:
 
@@ -478,12 +501,21 @@ None — can start immediately.
 - User story 2 (add test coverage for each newly-discovered rule)
 ```
 
-After writing the last per-rule issue, append one final issue numbered `NNN+1` (the next sequence number after the last per-rule issue):
+After creating the last per-rule ticket, create one final sub-issue titled
+`Update rule reference`, labelled `ready-for-agent`, and mark it **blocked by every per-rule
+ticket** using native dependencies, one call per blocker:
+
+```powershell
+$blockerId = gh api repos/{owner}/{repo}/issues/<blocker number> --jq .id
+gh api --method POST repos/{owner}/{repo}/issues/<final number>/dependencies/blocked_by -F issue_id=$blockerId
+```
+
+(`gh` 2.94+: `gh issue create --blocked-by <n>,<n>`.) Use this body:
 
 ```markdown
-## Parent PRD
+## Parent
 
-`{ACTIVE_PRD_PATH}`
+#{ACTIVE_PRD}
 
 ## What to build
 
@@ -510,34 +542,32 @@ Verify the new rule IDs appear in `docs/rule-reference.md`, then commit.
 
 ## Blocked by
 
-- `issues/NNN-test-{ruleid}.md`
-- (one line per per-rule issue created above, each as its full `issues/...md` path)
+- #{n} (one line per per-rule ticket)
 
-List every per-rule issue by path rather than as a range like "issues 001 through 002".
-`/implementation` builds its dependency graph only from `issues/NNN-….md` paths under this heading.
-A prose range gives it no dependencies, so it would not skip this issue when a per-rule issue fails.
+The native blocked-by edges are what `/implement-spec` reads as the task graph; this list is for humans. List every
+ticket, never a range like "#101 through #112". If the dependency API call fails, put a
+`Blocked by: #n, #n, …` line at the top of the body instead (the issue tracker doc's fallback form).
 
 ## User stories addressed
 
 - User story 3 (test suite remains green and package remains releasable)
 ```
 
-> **Important:** this issue must be the **last** issue listed in the PRD and must always be created, even if there is only one per-rule issue. It is the gate that confirms the docs are up to date before the PRD is closed.
+> **Important:** this ticket must always be created, even if there is only one per-rule ticket. It is the gate that confirms the docs are up to date before the PRD is closed.
 
 ## 10. Commit the setup
 
-`/implementation` refuses to start against a dirty working tree (by design — it's how it
-guarantees a clean baseline for its own diffs), and right now the version bump, editorconfigs,
-PRD, and issue files are all uncommitted. Check `git status --porcelain` and confirm it shows
-exactly `Directory.Packages.props`, the `.nuspec`, the regenerated editorconfigs under
-`pkgsrc/config/analyzers/`, `ACTIVE_PRD_PATH`, and the new `issues/NNN-*.md` files — nothing else —
-then commit them as one commit on the feature branch:
+`/implement-spec` branches each ticket from the integration branch, so anything uncommitted
+would be missing from every ticket's starting point — and right now the version bump and
+editorconfigs are uncommitted. (The PRD and tickets live on GitHub, so there are no issue files to commit.)
+Check `git status --porcelain` and confirm it shows exactly `Directory.Packages.props`, the
+`.nuspec`, any other bumped project file, and the regenerated editorconfigs under
+`pkgsrc/config/analyzers/` — nothing else — then commit them as one commit on the feature branch:
 
 ```powershell
 git add Directory.Packages.props packages/Opinionated.DotNet.CodingStandards/Opinionated.DotNet.CodingStandards.nuspec
 git add packages/Opinionated.DotNet.CodingStandards/pkgsrc/config/analyzers
-git add "<ACTIVE_PRD_PATH>" issues/*.md
-git commit -m "Bump analyzer packages and add rule-coverage backlog for the new rules"
+git commit -m "Bump analyzer packages for PRD #<ACTIVE_PRD>"
 ```
 
 This is a **local** commit only — nothing is pushed until step 12.5. Print a summary before moving
@@ -547,61 +577,90 @@ on:
 Updated packages:
   SonarAnalyzer.CSharp: 10.27.0.140913 → 10.28.0.XXXXXX
 
-Extended PRD: issues/prd.md          ← use "Extended" when EXTEND_MODE was true
+Extended PRD: #140          ← use "Extended" when EXTEND_MODE was true
   (or)
-Created PRD: issues/prd.md           ← use "Created" when EXTEND_MODE was false
+Created PRD: #140           ← use "Created" when EXTEND_MODE was false
 
-Created 13 issues:
-  issues/001-test-s1234.md        (S1234 — Description of rule)
-  issues/002-test-ca1234.md       (CA1234 — Description of rule)
+Created 13 tickets:
+  #141 Test S1234          (S1234 — Description of rule)
+  #142 Test CA1234         (CA1234 — Description of rule)
   ...
-  issues/013-update-rule-reference.md  (regenerate docs/rule-reference.md)
+  #153 Update rule reference  (regenerate docs/rule-reference.md)
 
-Committed to feat/prd (not yet pushed). Handing off to /implementation...
+Committed to feat/140-update-analyzer-packages-2026-12-21 (not yet pushed). Handing off to /implement-spec...
 ```
 
-## 11. Hand off to /implementation
+## 11. Hand off to /implement-spec
 
 > **This step only runs when step 2 found at least one update** — if step 2 stopped early because
 > everything was already current, there is no PRD to implement and this step doesn't apply.
 
-Continue straight into implementing the PRD — no confirmation needed here. Hand off completely
-rather than reimplementing any of its logic:
+Continue straight into implementing the PRD — no confirmation needed here. `implement-spec` is
+marked `disable-model-invocation`, so the Skill tool can't start it: read
+`.claude/skills/implement-spec/SKILL.md` and follow it yourself, with these inputs:
 
+- **Spec**: PRD issue `#<ACTIVE_PRD>`; its tickets are its sub-issues.
+- **Integration branch**: the branch from step 3 (already created and checked out — don't create
+  another). That's why step 3 named it from the PRD instead of `feat/bump-analyzers-*`.
+- **Closing work**: this tracker closes tickets directly (see `docs/agents/issue-tracker.md`), so
+  don't open a draft PR — step 12.5 opens the PR. Resolve each ticket by closing it with a comment
+  naming its commit.
+- **Per-ticket guidance**: each ticket's body (target file, `[RuleDoc]` template, precondition
+  checklist) plus AGENTS.md's §Test speed and §Commands. Filters use the Microsoft.Testing.Platform
+  form (`dotnet test --no-build -- --filter-method "*Name*"`).
+
+**Overrides to `implement-spec` for this repo.** These take precedence over its steps 4–6 and 9.
+Pass them verbatim to every subagent you start.
+
+- **No worktrees, ever.** Every implementer works in the primary checkout, directly on the
+  integration branch. This repo's test harness can't run inside a worktree:
+  `PathHelpers.GetRootDirectory` looks for a real `.git` **directory**, and a worktree's `.git` is
+  a file, so `dotnet test` can't find the repo root. There are no per-ticket branches, so skip the
+  merger subagent (step 5) and the worktree clean-up (step 9).
+- **One ticket at a time.** Work the frontier sequentially, never concurrently. Pick the
+  lowest-numbered open ticket whose blockers are all closed. Start one fresh implementer subagent
+  in the **foreground** and wait for it to finish. Then close the ticket and pick the next one.
+  Two implementers in one working tree would overwrite each other's edits, race on the git index,
+  and corrupt the shared `bin/` and `obj/` build state. Ignore `implement-spec`'s "run in the
+  background for maximum concurrency".
+- **Exploration stays read-only.** An optional exploration subagent (step 2) may run while no
+  implementer is running. It must not edit files or run `dotnet build`, `test`, `pack` or
+  `restore`, and it saves its notes outside the repo.
+- **Each implementer**, in order: confirms `git status --porcelain` is empty and that the current
+  branch is the integration branch. It builds the ticket with the `tdd` skill, runs the AGENTS.md
+  gate for what it touched, and commits on the integration branch with `(#<ticket>)` at the end of
+  the subject line. It never pushes. If it cannot get the gate green, it restores the tree to a
+  clean state and reports failure.
+- **After each ticket**, check `git status --porcelain` yourself (it must be empty), then close
+  the ticket with a comment naming its commit. If an implementer fails, stop the loop. Do not
+  start tickets that depend on the failed one, and report it in the outcome below.
+- **The `code-review` fixes (step 7)** are made by one more foreground implementer, under the same
+  rules.
+
+Then check the outcome yourself. **Every sub-issue of `#<ACTIVE_PRD>` must be closed as
+completed**, and the integration branch must build and pass `dotnet test`:
+
+```powershell
+gh api --paginate repos/{owner}/{repo}/issues/<ACTIVE_PRD>/sub_issues --jq '.[] | select(.state=="open") | "#\(.number) \(.title)"'
 ```
-Skill(implementation, args: "<ACTIVE_PRD_PATH>")
-```
 
-`/implementation` re-derives the same `feat/<prd-slug>` branch from `ACTIVE_PRD_PATH` (that's why
-step 3 named it that way instead of `feat/bump-analyzers-*`), runs its own read-only investigation
-pass and its own plan confirmation, then implements the issues one at a time — see
-`.claude/skills/implementation/SKILL.md` for exactly what that does.
-
-Read its final report. **Every targeted issue must be `done`** — none `failed`, `skipped`, or
-`blocked-on-human`. (Rule-coverage issues from step 9 never carry a `Type: HITL` marker, so
-`blocked-on-human` shouldn't occur here; if it somehow does, treat it exactly like a failure —
-this skill's later steps assume an unqualified, complete success.)
-
-- **Full success** → continue to step 12.
-- **Anything else** → **stop here.** Leave the branch and PRD exactly as `/implementation` left
-  them. Report the failed/skipped issue(s) or the HITL boundary clearly, and note that the human
-  can resolve it and re-run `/implementation <ACTIVE_PRD_PATH>` (or this skill) later. Do not clean
-  up, do not touch the changelog, do not open a PR on a partially-implemented PRD.
+- **No open sub-issues and a green build** → continue to step 12.
+- **Anything else** → **stop here.** Leave the branch and PRD as they are. Report the open
+  ticket(s) or the failure clearly, and note that the human can resolve it and re-run this skill
+  (which resumes in `EXTEND_MODE` on the same branch) later. Do not touch the changelog, and do
+  not open a PR on a partially-implemented PRD.
 
 ## 12. On full success: clean up, changelog, and release
 
 > Only reached when step 11 reports every targeted issue `done`.
 
-1. **Clean up the PRD and issues.**
+1. **Confirm the PRD's tickets are all closed.** `/implement-spec` closes each ticket it
+   finishes. Check none is left open:
+   ```powershell
+   gh api --paginate repos/{owner}/{repo}/issues/<ACTIVE_PRD>/sub_issues --jq '.[] | select(.state=="open") | .number'
    ```
-   Skill(clean-up-prd)
-   ```
-   When invoking, note explicitly that this is an autonomous continuation of `/update-nuget-packages`
-   and that `/implementation`'s own report in step 11 already established every issue is complete —
-   clean-up-prd's normal "wait for my approval before deleting" step refers to a live human decision,
-   and that decision was already made when the user asked for this end-to-end pipeline; proceed with
-   the deletion without pausing for a further prompt. It deletes `ACTIVE_PRD_PATH` and every issue
-   that referenced it, and commits that deletion itself.
+   Any output → stop and report, as in step 11. Do not close the PRD here: the PR body in step 5
+   says `Closes #<ACTIVE_PRD>`, so the merge closes it. (`/clean-up-prd` is the manual equivalent.)
 
 2. **Determine the release version.** List existing tags and find the highest `vMAJOR.MINOR.PATCH`:
    ```powershell
@@ -658,10 +717,10 @@ this skill's later steps assume an unqualified, complete success.)
      green and pick the newer version up in the next run. Both are defensible; the user picks.
 
    Then push. If a PR already exists for this branch (possible when resuming an `EXTEND_MODE` run),
-   reuse it (`gh pr list --head feat/<prd-slug> --json number`) instead of creating a duplicate.
+   reuse it (`gh pr list --head <branch> --json number`) instead of creating a duplicate.
    ```powershell
-   git push -u origin feat/<prd-slug>
-   gh pr create --base main --title "<summarize the package bumps>" --body "<reuse the PRD's own summary — don't write a second one from scratch>"
+   git push -u origin <branch>
+   gh pr create --base main --title "<summarize the package bumps>" --body "Closes #<ACTIVE_PRD>`n`n<reuse the PRD's own summary — don't write a second one from scratch>"
    ```
 6. **Enable auto-merge and confirm mergeability.**
    ```powershell
@@ -709,7 +768,7 @@ this skill's later steps assume an unqualified, complete success.)
    git checkout main
    git pull
    git fetch --prune
-   git branch -D feat/<prd-slug>
+   git branch -D <branch>
    ```
    Force-delete (`-D` not `-d`): the PR's confirmed `MERGED` state from step 6 is the real source
    of truth, not git's local "already merged" heuristic, which can be wrong across merge strategies.
@@ -743,7 +802,7 @@ Path taken: full (analyzer pipeline)
 
 > Only reached when "Choosing a path" above decided PATH = lightweight. None of steps 0–12 apply —
 > this path is a single, self-contained version bump with no PRD, no per-rule issues, no
-> editorconfig regeneration, no changelog entry, and no hand-off to `/implementation`, since it
+> editorconfig regeneration, no changelog entry, and no hand-off to `/implement-spec`, since it
 > never touches anything that affects the published package's enforced rule set.
 
 1. **Confirm the target and the new version.** Identify the exact package id and the version to
@@ -825,7 +884,7 @@ Path taken: full (analyzer pipeline)
   involved at all — it is not a way to split non-analyzer packages out of a full-path run, which
   must bump them too; see "Choosing a path" above.
 - The lightweight path never creates a PRD, per-rule issues, editorconfig regeneration, or a
-  changelog entry, and never hands off to `/implementation` — there is no PRD/issue queue behind
+  changelog entry, and never hands off to `/implement-spec` — there is no PRD/issue queue behind
   a single, non-analyzer version bump.
 - **A full-path run leaves nothing outdated behind.** CI's `--fail-on-updates` gate is repo-wide, so
   every outdated package is bumped on the PRD branch, not deferred to a later invocation. Scope is
@@ -841,24 +900,25 @@ Path taken: full (analyzer pipeline)
 - Always update `Directory.Packages.props` and `.nuspec` together — never drift.
 - Always run `CheckNugetDependenciesMatchProps.cs` after editing versions.
 - Always run the editorconfig update script and build before writing issues.
-- Always create a final `NNN-update-rule-reference.md` issue as the last issue in the PRD.
+- Always create a final `Update rule reference` ticket, blocked by every per-rule ticket.
 - Never create an issue for a rule that already has a `[RuleDoc]`.
-- Never mark a rule untestable without exhausting the confounder playbook.
+- Never mark a rule untestable without exhausting the precondition checklist.
 - When on a feature branch with an active PRD, extend that PRD and stay on the branch — never
   create a new branch in this situation.
-- The feature branch created in step 3 is always named `feat/<prd-slug>` (AGENTS.md's PRD-linked
-  rule), derived from `ACTIVE_PRD_PATH` — never an ad hoc name like `feat/bump-analyzers-*`. This
-  is what lets step 11 hand off to `/implementation` without a branch mismatch.
-- All new issues must reference the correct `ACTIVE_PRD_PATH` in their `## Parent PRD` field.
+- The feature branch created in step 3 is always named `feat/<ACTIVE_PRD>-<slug>` (AGENTS.md's
+  PRD-linked rule), derived from the PRD issue — never an ad hoc name like `feat/bump-analyzers-*`.
+  It is the integration branch step 11 hands to `/implement-spec`.
+- Step 11 runs `implement-spec` with no worktrees and one ticket at a time, in the primary
+  checkout on the integration branch. Never let it go back to its default of a parallel
+  worktree per ticket.
+- Every new ticket must be a sub-issue of `ACTIVE_PRD` — that link is how `/implement-spec` finds
+  it.
 - **This skill's autonomy is deliberate, not a shortcut.** Once step 2 finds an update, steps
   10–12 run through to a published release without stopping to ask — that was explicitly
   requested so this skill could run unattended. It is not license to skip the specific gates that
   *do* exist:
-  - Step 11 only proceeds into step 12 on an unambiguous, fully-successful `/implementation` run.
-    Never treat a partial success (any `failed`/`skipped`/`blocked-on-human` issue) as good enough.
-  - Step 12.1's clean-up-prd hand-off skips its interactive approval prompt *only* because
-    `/implementation`'s own report already established completion — state that reasoning
-    explicitly when invoking it; don't silently assume every future clean-up-prd call may skip it.
+  - Step 11 only proceeds into step 12 on an unambiguous, fully-successful `/implement-spec` run.
+    Never treat a partial success (any sub-issue still open, or a red build) as good enough.
   - Steps 12.6, 12.8, and 12.9 each have a **stop-and-notify-loudly** condition. Never force-merge,
     never edit branch protection, never pass `-Force` to `New-ReleaseTag.ps1` to push past a check
     it raised, and never silently retry a failed release workflow — all of those turn a visible,

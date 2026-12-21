@@ -156,7 +156,7 @@ Every active rule must be covered by exactly one `[RuleDoc]` attribute — enfor
   class-level `[RuleDoc]` in `UntestableRules.cs` with a non-null `Untestable` reason.
 - **One `[RuleDoc]` per rule ID** across the entire test assembly; the coverage test enforces
   uniqueness.
-- **Before marking a rule untestable, exhaust the confounder playbook first:** (1) add a
+- **Before marking a rule untestable, exhaust the precondition checklist first:** (1) add a
   real `PackageReference` if the rule guards on a type in an external package; (2) use stub
   types for type-existence gates; (3) pin `LangVersion=12` if C# 13 overload routing might
   redirect calls to a new span overload the analyzer can't match. Only record a rule as
@@ -179,7 +179,8 @@ This repo enforces its own standards — the build treats analyzer warnings as e
 Don't fight the analyzers; write code that passes them: file-scoped namespaces, `var`,
 braces on all control flow, language keywords over BCL type names, `readonly` fields,
 correct modifier order. If a rule genuinely shouldn't apply, change the editorconfig
-deliberately rather than suppressing inline.
+deliberately rather than suppressing inline. Review-time judgement calls (dogfooding, where
+explanations go instead of comments) live in `CODING_STANDARDS.md`.
 
 ## Critical constraints
 
@@ -194,19 +195,31 @@ deliberately rather than suppressing inline.
   attribute pointing at the test project, silently suppressing friend-assembly-sensitive
   CA rules. Opt back in via `ignore_internalsvisibleto=true` in the `ProjectBuilder` call.
 
+## Agent skills
+
+### Issue tracker
+
+Issues, PRDs and tickets are GitHub issues on this repo, managed with `gh`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`), plus `prd`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context. See `docs/agents/domain.md`.
+
 ## Git & boundaries
 
 - **Never commit or push directly to `main`.** All changes must land via a feature branch
   and PR.
-- **Branch naming — PRD-linked work:** all issues that share a parent PRD commit to
-  `feat/<prd-slug>`, where `<prd-slug>` is the PRD filename stripped of the `issues/`
-  prefix and `.md` suffix. Example: issues whose `Parent PRD` is
-  `issues/prd-renovate-branch-protection.md` all land on
-  `feat/prd-renovate-branch-protection`.
-- **Branch naming — standalone issues:** issues with no `Parent PRD` commit to
-  `feat/NNN-issue-slug`, where `NNN-issue-slug` is the issue filename stripped of the
-  `issues/` prefix and `.md` suffix. Example: `issues/007-fix-something.md` → branch
-  `feat/007-fix-something`.
+- **Branch naming — PRD-linked work:** PRDs and tickets are GitHub issues. Every ticket
+  that is a sub-issue of PRD issue `#N` commits to `feat/<N>-<slug>`, where `<slug>` is the
+  PRD's title in kebab-case. Example: tickets under PRD #61 "Renovate branch protection"
+  all land on `feat/61-renovate-branch-protection`.
+- **Branch naming — standalone issues:** an issue with no parent PRD commits to
+  `feat/<number>-<slug>` from its own number and title. Example: #70 "Fix something" →
+  branch `feat/70-fix-something`.
 - **Unexpected branch:** when invoked on a branch that does not match the expected name
   derived from the issue, warn the user and default to refusing — do not mix unrelated
   issues onto the same branch. Ask the user to switch branches manually.
