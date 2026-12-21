@@ -144,10 +144,9 @@ with `-Skip <n>`). Step 5 needs every sub-issue of the PRD closed.
 
 ## 5. Changelog and PR
 
-1. Re-check freshness. `-DryRun` here only keeps the script from commenting on the PRD, so a
-   failure comes to you instead:
+1. Re-check freshness. The script never comments on the PRD; a failure comes to you:
    ```powershell
-   ./scripts/Factory/Invoke-FreshnessRecheck.ps1 -Prd $PRD -OutputDirectory "$out/open-pr" -DryRun
+   ./scripts/Factory/Invoke-FreshnessRecheck.ps1 -Prd $PRD -OutputDirectory "$out/open-pr"
    dotnet tool run dotnet-outdated Opinionated.DotNet.CodingStandards.slnx --fail-on-updates
    ```
    Newer packages without new rules are folded into the working tree automatically.
@@ -157,7 +156,8 @@ with `-Skip <n>`). Step 5 needs every sub-issue of the PRD closed.
      create a Ticket from `New-RuleTicket` (a sub-issue of the PRD, and a blocker of the
      `Update rule reference` Ticket, reopened if closed). Add the rules and the new analyzer
      version to the PRD body's `factory-state` comment, so the changelog lists them. Commit
-     and push the bump, then go back to step 4.
+     and push the bump, then go back to step 4. This is also how the maintainer recovers from
+     the Factory's freshness failure (AGENTS.md §Factory).
    - **Stop:** `git restore .` and leave the PRD open. CI's outdated gate blocks the PR until
      the newer version is covered.
 2. Write the changelog section, PR body and commit message:

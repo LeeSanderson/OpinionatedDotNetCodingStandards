@@ -368,14 +368,21 @@ jobs:
   #
   # always() lets the job run although prepare (and later implement) is skipped on the Lightweight
   # path; !cancelled() && !failure() still stop it after any failed or cancelled upstream job. An
-  # Analyzer bump needs its PRD, so an Analyzer dry run (which creates none) ends after prepare.
+  # Analyzer dry run has no PRD: it starts from the default branch, replays prepare's dry-run diff
+  # (bump and any build repair) locally, reads the PRD body from that artifact, and uploads the
+  # changelog, release notes and diff instead of pushing.
+  #
+  # The commit is checked against an allow-list (version references, analyzer editorconfigs,
+  # CHANGELOG.md) before anything is pushed, and the release-notes Claude step gets no access to the
+  # checkout.
   open-pr:
     name: open-pr
     needs: [detect, prepare, implement]
     if: >-
       always() && !cancelled() && !failure() &&
       (needs.detect.outputs.path == 'lightweight' || inputs.resume_prd != '' ||
-      (needs.detect.outputs.path == 'analyzer' && needs.prepare.outputs.prd_number != ''))
+      (needs.detect.outputs.path == 'analyzer' && needs.prepare.outputs.prd_number != '') ||
+      (needs.detect.outputs.path == 'analyzer' && inputs.dry_run == true && needs.prepare.result == 'success'))
     runs-on: ubuntu-latest
     # The Analyzer re-check restores, may regenerate the editorconfigs and runs the gate twice.
     timeout-minutes: 45
@@ -395,6 +402,8 @@ jobs:
       # For the release jobs (#65): the PRD and the patch version the changelog was written for.
       prd_number: ${{ needs.prepare.outputs.prd_number || inputs.resume_prd }}
       version: ${{ steps.changelog.outputs.version }}
+      # The freshness re-check's verdict when it fails; notify-failure adds it to its PRD comment.
+      failure_note: ${{ steps.recheck.outputs.failure_note }}
     steps:
       # An Analyzer bump continues the branch prepare pushed; its full history and tags give the
       # next patch version. A Lightweight bump starts from the default branch.
@@ -422,21 +431,27 @@ jobs:
         if: env.FACTORY_PATH == 'analyzer'
         run: dotnet tool restore
 
+      - name: Download prepare's dry-run files
+        if: env.FACTORY_PATH == 'analyzer' && env.PRD_NUMBER == ''
+        uses: actions/download-artifact@v7
+        with:
+          name: factory-dry-run-prepare
+          path: ${{ runner.temp }}/factory-prepare-dry-run
+
       # Folds in newer packages that aren't Bundled analyzers, and newer analyzer versions whose
-      # regeneration reports no Added rules. A newer version with Added rules comments on the PRD
-      # and fails here, before anything is committed or pushed. A force_package run targets a
-      # chosen version, not the latest, so it only reads the PRD.
+      # regeneration reports no Added rules. A newer version with Added rules fails here, before
+      # anything is committed or pushed; its verdict (with the recovery steps) goes to the PRD in
+      # notify-failure's comment. A force_package run targets a chosen version, not the latest, so
+      # it only reads the PRD. Reading the PRD needs no write token.
       - name: Re-check for newer packages
         id: recheck
         if: env.FACTORY_PATH == 'analyzer'
         env:
-          GH_TOKEN: ${{ env.DRY_RUN != 'true' && secrets.FACTORY_TOKEN || github.token }}
-        run: >
-          ./scripts/Factory/Invoke-FreshnessRecheck.ps1
-          -Prd $env:PRD_NUMBER
-          -SkipRecheck:($env:FORCE_PACKAGE -ne '')
-          -OutputDirectory "$env:RUNNER_TEMP/factory-open-pr"
-          -DryRun:($env:DRY_RUN -eq 'true')
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN_FILES: ${{ runner.temp }}/factory-prepare-dry-run
+        run: |
+          $source = if ($env:PRD_NUMBER) { @{ Prd = $env:PRD_NUMBER } } else { @{ PrdBodyPath = "$env:DRY_RUN_FILES/prd-body.md"; SetupDiffPath = "$env:DRY_RUN_FILES/changes.diff" } }
+          ./scripts/Factory/Invoke-FreshnessRecheck.ps1 @source -SkipRecheck:($env:FORCE_PACKAGE -ne '') -OutputDirectory "$env:RUNNER_TEMP/factory-open-pr"
 
       # CI builds and tests the PR; this job only checks that CI's outdated gate will pass. A
       # force_package run targets a chosen version, not the latest, so it skips the gate.
@@ -460,7 +475,7 @@ jobs:
           FOLDED_PATH: ${{ steps.recheck.outputs.folded_path }}
         run: >
           ./scripts/Factory/New-AnalyzerChangelog.ps1
-          -Prd $env:PRD_NUMBER
+          -Prd ([int]"0$env:PRD_NUMBER")
           -StatePath $env:STATE_PATH
           -PrdBodyPath $env:PRD_BODY_PATH
           -FoldedPath $env:FOLDED_PATH
@@ -469,12 +484,13 @@ jobs:
       # Release notes (best effort, ADR 0001): Claude reads each bumped analyzer's upstream release
       # notes and writes `### Changed` bullets about existing Rules. A failure, timeout or empty
       # result in any of these three steps is logged and the job goes on; the changelog then keeps
-      # its generated lines only. Release notes never block a Release.
+      # its generated lines only. Release notes never block a Release. -SkipWorkspace: the sandbox
+      # user gets no access to the checkout, only the folder the script grants per analyzer.
       - name: Set up the sandbox user and Claude Code
         id: install_claude_release_notes
         if: env.FACTORY_PATH == 'analyzer'
         continue-on-error: true
-        run: ./scripts/Factory/Initialize-FactorySandbox.ps1 -ClaudeCodeVersion $env:CLAUDE_CODE_VERSION
+        run: ./scripts/Factory/Initialize-FactorySandbox.ps1 -ClaudeCodeVersion $env:CLAUDE_CODE_VERSION -SkipWorkspace
 
       # The only secret this step gets is CLAUDE_CODE_OAUTH_TOKEN; checkout persisted no
       # credential. Claude runs as the sandbox user in an empty directory outside the checkout,
@@ -598,7 +614,7 @@ jobs:
       run:
         shell: pwsh
     outputs:
-      tag: ${{ steps.tag.outputs.tag }}
+      commit: ${{ steps.check.outputs.commit }}
     steps:
       # The release-tag script must run on main, with every tag to compute the next version.
       - name: Checkout
@@ -715,5 +731,5 @@ jobs:
           GH_TOKEN: ${{ secrets.FACTORY_TOKEN }}
           NUMBER: ${{ needs.implement.outputs.prd_number || needs.prepare.outputs.prd_number || inputs.resume_prd || needs.open-pr.outputs.pr_number }}
           OWNER: ${{ github.repository_owner }}
-          NOTE: ${{ needs.await-publish.outputs.failure_note }}
+          NOTE: ${{ needs.await-publish.outputs.failure_note || needs.open-pr.outputs.failure_note }}
         run: ./scripts/Factory/Send-FactoryFailure.ps1 -Number "$env:NUMBER" -JobsPath "$env:RUNNER_TEMP/jobs.json" -Assignee $env:OWNER -Note "$env:NOTE"

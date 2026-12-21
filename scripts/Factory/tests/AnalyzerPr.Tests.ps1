@@ -35,6 +35,14 @@ Describe 'New-AnalyzerPr' {
         $pr.Branch | Should -Be 'feat/140-update-packages-2026-12-21'
     }
 
+    It 'uses a <PRD> placeholder for an Analyzer dry run, which has no PRD' {
+        $pr = New-AnalyzerPr -Prd 0 -PrdBody $prdBody -State $state -Version 'v1.0.4' -Changelog $changelog -FoldedIn @()
+
+        ($pr.Body -split "`n")[0] | Should -Be 'Closes #<PRD>'
+        $pr.Branch | Should -Be 'feat/<PRD>-update-packages-2026-12-21'
+        ($pr.CommitMessage -split "`n")[0] | Should -Be 'Add the v1.0.4 changelog for PRD #<PRD>'
+    }
+
     It 'leaves out the other-packages line and the run link when there are none' {
         $only = $state.PSObject.Copy()
         $only.others = @()

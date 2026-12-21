@@ -10,21 +10,29 @@
     - every newer package that isn't a Bundled analyzer (its single version reference);
     - every newer Bundled analyzer (props and nuspec together, through Invoke-AnalyzerBump.ps1,
       which regenerates the editorconfigs and runs the dependency sync check).
-    Get-FreshnessVerdict then decides. When a newer analyzer version adds rules, the script
-    comments on the PRD with a `resume_prd` hint (not on a dry run) and fails before anything is
-    committed or pushed.
+    Get-FreshnessVerdict then decides. When a newer analyzer version adds rules, the script fails
+    before anything is committed or pushed, and writes the verdict (with the recovery steps) to the
+    failure_note output. notify-failure adds that note to its one comment on the PRD.
 
     With -SkipRecheck (a force_package run, which targets a chosen version rather than the latest)
     it only reads the PRD.
 
     Writes to -OutputDirectory: prd-body.md, state.json (Merge-FactoryState's result) and
     folded.json (the bumps folded in), with step outputs prd_body_path, state_path and
-    folded_path. GH_TOKEN reads the PRD and posts the failure comment.
+    folded_path. GH_TOKEN reads the PRD; this step needs no write token.
+
+    -PrdBodyPath instead of -Prd is an Analyzer dry run, which has no PRD: the body comes from
+    prepare's dry-run artifact (prd-body.md), and -SetupDiffPath (its changes.diff) is committed
+    locally first, so the re-check and the changelog see the bump.
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)]
-    [int] $Prd,
+    [int] $Prd = 0,
+
+    # Analyzer dry run: prepare's prd-body.md and changes.diff instead of a PRD.
+    [string] $PrdBodyPath = '',
+
+    [string] $SetupDiffPath = '',
 
     [switch] $SkipRecheck,
 
@@ -33,23 +41,34 @@ param(
     [string] $NuspecPath = 'packages/Opinionated.DotNet.CodingStandards/Opinionated.DotNet.CodingStandards.nuspec',
 
     # Outside the checkout, so these files are never committed.
-    [string] $OutputDirectory = (Join-Path ([System.IO.Path]::GetTempPath()) 'factory-open-pr'),
-
-    [switch] $DryRun
+    [string] $OutputDirectory = (Join-Path ([System.IO.Path]::GetTempPath()) 'factory-open-pr')
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Actions.ps1')
 Import-Module (Join-Path $PSScriptRoot 'Factory.psm1') -Force
 
+if (($Prd -gt 0) -eq [bool]$PrdBodyPath) {
+    throw 'Pass either -Prd or -PrdBodyPath.'
+}
+
+Set-ActionOutput -Name 'failure_note' -Value ''
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-$prdBodyPath = Join-Path $OutputDirectory 'prd-body.md'
+$prdBodyOutput = Join-Path $OutputDirectory 'prd-body.md'
 $statePath = Join-Path $OutputDirectory 'state.json'
 $foldedPath = Join-Path $OutputDirectory 'folded.json'
 
-$prdBody = Invoke-Native gh issue view $Prd --json body --jq .body
-$prdBody = ($prdBody -join "`n")
-Set-Content -LiteralPath $prdBodyPath -Value $prdBody -NoNewline
+if ($PrdBodyPath) {
+    $prdBody = Get-Content -LiteralPath $PrdBodyPath -Raw
+    if ($SetupDiffPath) {
+        Push-Location $Root
+        try { Import-SetupDiff -Path $SetupDiffPath } finally { Pop-Location }
+    }
+}
+else {
+    $prdBody = (@(Invoke-Native gh issue view $Prd --json body --jq .body) -join "`n")
+}
+Set-Content -LiteralPath $prdBodyOutput -Value $prdBody -NoNewline
 $state = Read-FactoryState -Body $prdBody
 
 $analyzerBumps = @()
@@ -104,31 +123,24 @@ if (-not $SkipRecheck) {
 
 $verdict = Get-FreshnessVerdict -Analyzer $analyzerBumps -Other $otherBumps -Update $updates -Prd $Prd
 if ($verdict.Action -eq 'Fail') {
-    if (-not $DryRun) {
-        $commentPath = Join-Path $OutputDirectory 'freshness-comment.md'
-        Set-Content -LiteralPath $commentPath -Value "$($verdict.Message)`n`nSee [this Factory run]($(Get-RunUrl))." -NoNewline
-        Invoke-Native gh issue comment $Prd --body-file $commentPath | Out-Null
-    }
+    # notify-failure posts this on the PRD, in its one comment about the failed run.
+    Set-Content -LiteralPath (Join-Path $OutputDirectory 'freshness-note.md') -Value $verdict.Message -NoNewline
+    Set-ActionOutput -Name 'failure_note' -Value $verdict.Message
     Write-ActionSummary "## Freshness re-check failed`n`n$($verdict.Message)"
     Write-Host "::error title=A newer analyzer adds rules::$($verdict.Message -replace "`n", ' ')"
     exit 1
 }
 Write-Host $verdict.Message
 
-# A rule made stale by a folded-in version keeps its Rule doc, but its Positive test now fails.
-$docs = @(Find-RuleDoc -Root (Join-Path $Root 'tests/Opinionated.DotNet.CodingStandards.Tests'))
-foreach ($rule in $newlyStale) {
-    $test = $docs | Where-Object { $_.RuleId -ieq $rule.Id -and $_.MethodName } | Select-Object -First 1
-    if ($test) {
-        Write-Host "::warning title=Newly stale rule has a Positive test::$($rule.Id) is no longer reported by $($rule.Package), but $($test.Path) still tests it ($($test.MethodName)). Move it to UntestableRules.cs by hand."
-    }
+foreach ($warning in Get-StaleRuleWarning -NewlyStale $newlyStale -RuleDoc @(Find-RuleDoc -Root (Join-Path $Root 'tests/Opinionated.DotNet.CodingStandards.Tests'))) {
+    Write-Host "::warning title=Newly stale rule has a Positive test::$warning"
 }
 
 $merged = Merge-FactoryState -State $state -Analyzer $analyzerBumps -Other $otherBumps -NewlyStale $newlyStale
 ConvertTo-Json -InputObject $merged -Depth 6 | Set-Content -LiteralPath $statePath
 ConvertTo-Json -InputObject @(@($analyzerBumps) + @($otherBumps)) -Depth 4 | Set-Content -LiteralPath $foldedPath
 
-Set-ActionOutput -Name 'prd_body_path' -Value $prdBodyPath
+Set-ActionOutput -Name 'prd_body_path' -Value $prdBodyOutput
 Set-ActionOutput -Name 'state_path' -Value $statePath
 Set-ActionOutput -Name 'folded_path' -Value $foldedPath
 

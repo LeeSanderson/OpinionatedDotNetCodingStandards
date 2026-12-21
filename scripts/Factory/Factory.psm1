@@ -1648,6 +1648,57 @@ function Get-DisallowedSetupChange {
         }
     }
 }
+# What the open-pr commit may change (Publish-FactoryChange.ps1): the setup allow-list (a
+# Lightweight bump's version references, or what the freshness re-check bumped) and CHANGELOG.md.
+function Get-DisallowedPublishChange {
+    <#
+    .SYNOPSIS
+    Returns the staged files an open-pr commit must not contain.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [string[]] $Path
+    )
+
+    foreach ($candidate in @(Get-DisallowedSetupChange -Path $Path)) {
+        if (($candidate -replace '\\', '/') -cne 'CHANGELOG.md') {
+            $candidate
+        }
+    }
+}
+
+function Get-StaleRuleWarning {
+    <#
+    .SYNOPSIS
+    Returns one warning per newly stale rule that still has a Positive test.
+
+    .DESCRIPTION
+    A rule the bump made stale keeps its Rule doc, but its Positive test now fails because the
+    analyzer no longer reports it. No Ticket covers that; the maintainer moves it by hand.
+    -NewlyStale: {Id, Package}; -RuleDoc: Find-RuleDoc's output.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $NewlyStale,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $RuleDoc
+    )
+
+    foreach ($rule in $NewlyStale) {
+        $test = @($RuleDoc) | Where-Object { $_.RuleId -ieq $rule.Id -and $_.MethodName } | Select-Object -First 1
+        if ($test) {
+            "$($rule.Id) is no longer reported by $($rule.Package), but $($test.Path) still tests it ($($test.MethodName)). Move it to UntestableRules.cs by hand."
+        }
+    }
+}
 #endregion PRD, Tickets and setup commit
 
 #region Implement (#63)
@@ -2391,7 +2442,8 @@ function Get-FreshnessVerdict {
     - Current: nothing newer was published.
     - FoldIn: only packages that aren't Bundled analyzers, or analyzer versions that add no rules.
     - Fail: a newer analyzer version adds rules, which need Rule coverage this run cannot give.
-      The Message names the versions and rules and points to `resume_prd`; nothing may be pushed.
+      The Message names the versions and rules and points to the skill's Extend recovery, then
+      `resume_prd`; nothing may be pushed.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -2419,7 +2471,7 @@ function Get-FreshnessVerdict {
         $message = @(
             "A Bundled analyzer published a version with new rules while this run was going: $bumps. It adds $($added -join ', '), which need Rule coverage, so the Factory will not fold it in. Nothing was pushed."
             ''
-            "Add Tickets for the new rules, or wait and let a later run pick the version up, then re-run the Factory with ``workflow_dispatch`` and ``resume_prd: $Prd``."
+            "To recover, check out the PRD's branch and run ``/update-nuget-packages``: it resumes PRD #$Prd, and at the freshness checkpoint choose **Extend**. That keeps the newer version, adds a Ticket for each new rule and records them in the PRD's factory-state, then pushes the bump. Finish there, or dispatch the Factory with ``resume_prd: $Prd`` to implement the new Tickets. See AGENTS.md (Factory, recovering from a freshness failure)."
         ) -join "`n"
         return [pscustomobject]@{ Action = 'Fail'; AddedRule = $added; Message = $message }
     }
@@ -2545,8 +2597,10 @@ function New-AnalyzerPr {
         [string] $RunUrl
     )
 
+    # -Prd 0 is an Analyzer dry run, which has no PRD; prepare's dry-run bodies use the same placeholder.
+    $prdRef = if ($Prd -gt 0) { "$Prd" } else { '<PRD>' }
     $lines = [System.Collections.Generic.List[string]]::new()
-    $lines.AddRange([string[]]@("Closes #$Prd", '', "Analyzer bump opened by the Factory. Merging it releases $Version."))
+    $lines.AddRange([string[]]@("Closes #$prdRef", '', "Analyzer bump opened by the Factory. Merging it releases $Version."))
     foreach ($name in 'Problem Statement', 'Solution') {
         $section = Get-MarkdownSection -Body $PrdBody -Name $name
         if ($section) { $lines.AddRange([string[]]@('', $section)) }
@@ -2567,14 +2621,14 @@ function New-AnalyzerPr {
         $lines.AddRange([string[]]@('', "Opened by [this Factory run]($RunUrl)."))
     }
 
-    $commit = @("Add the $Version changelog for PRD #$Prd")
+    $commit = @("Add the $Version changelog for PRD #$prdRef")
     if (@($FoldedIn).Count -gt 0) {
         $commit += @('') + @($FoldedIn | ForEach-Object { "Bump $($_.Name) from $($_.From) to $($_.To)" })
     }
 
     [pscustomobject]@{
         Title         = "Update packages $($State.date)"
-        Branch        = "feat/$Prd-update-packages-$($State.date)"
+        Branch        = "feat/$prdRef-update-packages-$($State.date)"
         Body          = ($lines -join "`n") + "`n"
         CommitMessage = $commit -join "`n"
     }
@@ -2910,6 +2964,7 @@ Export-ModuleMember -Function @(
     'Get-AddedRulePlan'
     'Get-BuildError'
     'Get-BundledAnalyzerId'
+    'Get-DisallowedPublishChange'
     'Get-DisallowedSetupChange'
     'Get-DisallowedTicketChange'
     'Get-FactoryReleaseTag'

@@ -16,6 +16,10 @@
     Step outputs: pr_number and pr_url (empty on a dry run). pr_number is written as soon as the PR
     exists, so the failure notifier can still find the PR if arming auto-merge fails.
 
+    Before committing it checks the staged files against Get-DisallowedPublishChange: version
+    references, the Package's .nuspec, the analyzer editorconfigs and CHANGELOG.md only. Anything
+    else (for example a file a Claude step wrote) stops the run before any GitHub write.
+
     Dry run: writes changes.diff, commit-message.txt and pr-body.md to -ArtifactDirectory.
 
     -Local is for a maintainer running /update-nuget-packages: git and `gh` use the caller's own
@@ -54,6 +58,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Actions.ps1')
+Import-Module (Join-Path $PSScriptRoot 'Factory.psm1') -Force
+if (-not $Local) {
+    Enable-FactoryGitIsolation
+}
 
 Set-ActionOutput -Name 'pr_number' -Value ''
 Set-ActionOutput -Name 'pr_url' -Value ''
@@ -61,9 +69,13 @@ Set-ActionOutput -Name 'pr_url' -Value ''
 # The commit message, PR body and artifacts live outside the checkout (see the parameter defaults),
 # so everything changed in the working tree belongs to the bump.
 Invoke-Native git add --all | Out-Null
-$staged = Invoke-Native git diff --cached --name-only
-if (-not $staged) {
+$staged = @(Invoke-Native git diff --cached --name-only)
+if ($staged.Count -eq 0) {
     throw 'There is nothing to commit: the bump changed no files.'
+}
+$disallowed = @(Get-DisallowedPublishChange -Path $staged)
+if ($disallowed.Count -gt 0) {
+    throw "Refusing to commit files outside the open-pr allow-list (version references, analyzer editorconfigs, CHANGELOG.md): $($disallowed -join ', ')."
 }
 
 if ($DryRun) {
@@ -97,7 +109,12 @@ else {
     Invoke-Native git switch --create $Branch | Out-Null
 }
 
-Invoke-FactoryCommit -MessagePath $CommitMessagePath -AuthorName $AuthorName -AuthorEmail $AuthorEmail -Local:$Local
+if ($Local) {
+    Invoke-FactoryCommit -MessagePath $CommitMessagePath -Local
+}
+else {
+    Invoke-FactoryCommit -MessagePath $CommitMessagePath -AuthorName $AuthorName -AuthorEmail $AuthorEmail
+}
 Invoke-WithFactoryGitCredential -Local:$Local {
     Invoke-Native git push origin "HEAD:refs/heads/$Branch" | Out-Null
 }

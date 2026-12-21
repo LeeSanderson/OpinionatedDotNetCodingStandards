@@ -51,6 +51,9 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Actions.ps1')
 Import-Module (Join-Path $PSScriptRoot 'Factory.psm1') -Force
+if (-not $Local) {
+    Enable-FactoryGitIsolation
+}
 
 Set-ActionOutput -Name 'prd_number' -Value ''
 Set-ActionOutput -Name 'branch' -Value ''
@@ -67,14 +70,8 @@ try {
     $tickets = @($plan | Where-Object { -not $_.HasRuleDoc })
     Set-ActionOutput -Name 'ticket_count' -Value "$($tickets.Count)"
 
-    # A newly stale rule with a Positive test keeps its Rule doc, but the test now fails because
-    # the analyzer no longer reports it. No Ticket covers that; flag it for the maintainer.
-    $docs = @(Find-RuleDoc -Root 'tests/Opinionated.DotNet.CodingStandards.Tests')
-    foreach ($rule in $newlyStale) {
-        $test = $docs | Where-Object { $_.RuleId -ieq $rule.Id -and $_.MethodName } | Select-Object -First 1
-        if ($test) {
-            Write-Host "::warning title=Newly stale rule has a Positive test::$($rule.Id) is no longer reported by $($rule.Package), but $($test.Path) still tests it ($($test.MethodName)). Move it to UntestableRules.cs by hand."
-        }
+    foreach ($warning in Get-StaleRuleWarning -NewlyStale $newlyStale -RuleDoc @(Find-RuleDoc -Root 'tests/Opinionated.DotNet.CodingStandards.Tests')) {
+        Write-Host "::warning title=Newly stale rule has a Positive test::$warning"
     }
 
     $prd = New-AnalyzerPrd -Analyzer $analyzers -Other $others -Rule $plan -NewlyStale $newlyStale -Date $date -RunUrl (Get-RunUrl)
@@ -172,7 +169,12 @@ try {
     try {
         Set-Content -LiteralPath $messageFile -Value $commit.CommitMessage -NoNewline
         Invoke-Native git switch --create $commit.Branch | Out-Null
-        Invoke-FactoryCommit -MessagePath $messageFile -AuthorName $AuthorName -AuthorEmail $AuthorEmail -Local:$Local
+        if ($Local) {
+            Invoke-FactoryCommit -MessagePath $messageFile -Local
+        }
+        else {
+            Invoke-FactoryCommit -MessagePath $messageFile -AuthorName $AuthorName -AuthorEmail $AuthorEmail
+        }
     }
     finally {
         Remove-Item -LiteralPath $messageFile -Force -ErrorAction SilentlyContinue
