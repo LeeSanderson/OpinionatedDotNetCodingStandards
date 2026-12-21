@@ -5,6 +5,38 @@
 
 Set-StrictMode -Version Latest
 
+#region Claude co-author
+# The trailer every Factory commit that holds Claude's edits ends with (Tickets, build repair,
+# release notes). The author stays Opinionated Factory.
+
+$script:ClaudeCoAuthor = 'Co-Authored-By: Claude <noreply@anthropic.com>'
+
+function Add-ClaudeCoAuthor {
+    <#
+    .SYNOPSIS
+    Ends a commit message with the Claude co-author trailer, once.
+
+    .DESCRIPTION
+    Factory commits that contain Claude's edits carry this trailer; the author stays Opinionated
+    Factory.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Message
+    )
+
+    if ($Message -match "(?m)^$([regex]::Escape($script:ClaudeCoAuthor))\s*$") {
+        return $Message
+    }
+    $Message.TrimEnd() + "`n`n" + $script:ClaudeCoAuthor
+}
+#endregion Claude co-author
+
+#region Versions
+# Release tag arithmetic for the release-tag script and the Factory.
+
 function Get-NextVersionTag {
     <#
     .SYNOPSIS
@@ -48,6 +80,10 @@ function Get-NextVersionTag {
         Next     = "v$next"
     }
 }
+#endregion Versions
+
+#region Outdated report and bump path
+# Reading dotnet-outdated's report and choosing the Analyzer, Lightweight or no bump.
 
 # Strict mode throws on a missing property; JSON from other tools is checked with this instead.
 # Returns nothing (not $null) when the property is absent, so @() around it stays empty.
@@ -207,6 +243,10 @@ function ConvertFrom-ForcePackage {
         Version = $Matches['version']
     }
 }
+#endregion Outdated report and bump path
+
+#region Version references
+# Finding and moving the single version reference of a package that isn't a Bundled analyzer.
 
 # Matches one PackageReference/PackageVersion start tag, with its Include and version attributes in
 # either order. The attribute name is matched case-insensitively because this repo's
@@ -314,6 +354,9 @@ function Update-VersionReference {
         To   = $Version
     }
 }
+#endregion Version references
+
+#region Lightweight bump and open Factory work
 
 # Factory naming. The PRD title is shared by both paths' PR titles; the Analyzer bump branch carries
 # the PRD number (AGENTS.md's PRD-linked rule), the Lightweight bump branch does not.
@@ -401,6 +444,10 @@ function New-LightweightChange {
         Body          = $bodyLines -join "`n"
     }
 }
+#endregion Lightweight bump and open Factory work
+
+#region Merge and failure notification
+# Waiting for a PR to merge, and what the Factory posts when a run fails.
 
 function Get-MergeAction {
     <#
@@ -511,6 +558,10 @@ function New-FailureComment {
         $footer
     ) -join "`n"
 }
+#endregion Merge and failure notification
+
+#region Analyzer editorconfigs
+# Reading the editorconfig generator's output and the curated analyzer editorconfigs.
 
 function Read-EditorConfigUpdate {
     <#
@@ -647,6 +698,10 @@ function Read-EditorConfigRule {
         [pscustomobject]$rule
     }
 }
+#endregion Analyzer editorconfigs
+
+#region Rule docs and test files
+# Help links, test method names, Rule doc discovery and where each Added rule's test goes.
 
 # Help links the repo's Rule docs use, by rule ID prefix. {id} is the rule ID as written, {lower}
 # lower-cased, {digits} its number. Sonar's editorconfig carries no help links, and StyleCop's
@@ -955,6 +1010,10 @@ function Get-AddedRulePlan {
 
     foreach ($rule in $rules) { [pscustomobject]$rule }
 }
+#endregion Rule docs and test files
+
+#region PRD, Tickets and setup commit
+# The prepare job: analyzer versions, the PRD, its Tickets and the setup commit's allow-list.
 
 function Update-AnalyzerVersion {
     <#
@@ -1394,10 +1453,146 @@ function Read-RuleTicket {
     Read-HiddenComment -Body $Body -Name 'factory-rule'
 }
 
+$script:RuleReferenceTicketTemplate = @'
+## Parent
+
+@@PRD@@
+
+## What to build
+
+Regenerate `docs/rule-reference.md` now that all new rule tests from this bump have been
+written (or declared untestable). The reference is generated from the editorconfig files and
+the test assembly's `[RuleDoc]` attributes, so it must be regenerated **after** all per-rule
+issues are complete to include the correct test links.
+
+## Acceptance criteria
+
+- [ ] `RuleDocCoverageShould` passes in full (every active rule covered exactly once)
+- [ ] `docs/rule-reference.md` has been regenerated and the new rule IDs appear in it
+- [ ] The file is committed
+
+## How to implement
+
+Run the generation script:
+
+```powershell
+dotnet ./scripts/GenerateRuleReference.cs
+```
+
+Verify the new rule IDs appear in `docs/rule-reference.md`, then commit.
+
+## Blocked by
+
+@@BLOCKERS@@
+
+## User stories addressed
+
+- User story 3 (test suite remains green and package remains releasable)
+
+'@
+
+function New-RuleReferenceTicket {
+    <#
+    .SYNOPSIS
+    Builds the title and body of the final `Update rule reference` Ticket.
+
+    .DESCRIPTION
+    -Blocker lists every per-rule Ticket (e.g. '#141'), one line each; the native blocked-by
+    edges are made separately. With no per-rule Tickets it can start immediately.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Prd,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [string[]] $Blocker
+    )
+
+    $blockers = if (@($Blocker).Count -gt 0) { (@($Blocker | ForEach-Object { "- $_" }) -join "`n") } else { 'None — can start immediately.' }
+
+    [pscustomobject]@{
+        Title = 'Update rule reference'
+        Body  = Format-Template -Template $script:RuleReferenceTicketTemplate -Value @{ PRD = $Prd; BLOCKERS = $blockers }
+    }
+}
+
+function New-AnalyzerSetupCommit {
+    <#
+    .SYNOPSIS
+    Builds the branch name and commit message for an Analyzer bump's setup commit.
+
+    .DESCRIPTION
+    The branch is feat/<PRD>-update-packages-YYYY-MM-DD (AGENTS.md's PRD-linked rule, from the
+    PRD title `Update packages YYYY-MM-DD`). The commit message lists every bump. -Prd is the PRD
+    number, or a placeholder such as '<PRD>' on a dry run, which creates no PRD.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Prd,
+
+        [Parameter(Mandatory)]
+        [object[]] $Analyzer,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Other,
+
+        [Parameter(Mandatory)]
+        [datetime] $Date
+    )
+
+    $lines = @("Bump analyzer packages for PRD #$Prd", '') +
+        @(@($Analyzer) + @($Other) | ForEach-Object { "Bump $($_.Name) from $($_.From) to $($_.To)" })
+
+    [pscustomobject]@{
+        Branch        = "feat/$Prd-update-packages-$(Get-FactoryDay -Date $Date)"
+        CommitMessage = $lines -join "`n"
+    }
+}
+
+# The files an Analyzer bump's setup commit may change: version references and regenerated
+# analyzer editorconfigs. Build repair (#66) commits its own changes separately.
+$script:SetupChangeAllowList = @(
+    '^Directory\.Packages\.props$'
+    '^packages/Opinionated\.DotNet\.CodingStandards/Opinionated\.DotNet\.CodingStandards\.nuspec$'
+    '^(?:.+/)?[^/]+\.csproj$'
+    '^packages/Opinionated\.DotNet\.CodingStandards/pkgsrc/config/analyzers/Analyzer\.[^/]+\.editorconfig$'
+)
+
+function Get-DisallowedSetupChange {
+    <#
+    .SYNOPSIS
+    Returns the changed files an Analyzer bump's setup commit must not contain.
+
+    .DESCRIPTION
+    Allowed: Directory.Packages.props, the Package's .nuspec, any .csproj and the analyzer
+    editorconfigs under pkgsrc/config/analyzers. Paths are repo-relative; either separator works.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [string[]] $Path
+    )
+
+    foreach ($candidate in $Path) {
+        $normalised = $candidate -replace '\\', '/'
+        if (-not ($script:SetupChangeAllowList | Where-Object { $normalised -match $_ })) {
+            $candidate
+        }
+    }
+}
+#endregion PRD, Tickets and setup commit
+
 #region Implement (#63)
 # The implement job's pure logic: picking the next Ticket, the Ticket diff allow-list, counting
-# Rule docs, the PRD branch name, the prompt and the commit message. This region exports its own
-# functions, so sibling regions never edit the same Export-ModuleMember line.
+# Rule docs, the PRD branch name, the prompt and the commit message.
 
 function Select-NextTicket {
     <#
@@ -1554,8 +1749,6 @@ function New-TicketPrompt {
     }
 }
 
-$script:ClaudeCoAuthor = 'Co-Authored-By: Claude <noreply@anthropic.com>'
-
 function New-TicketCommitMessage {
     <#
     .SYNOPSIS
@@ -1587,7 +1780,7 @@ function New-TicketCommitMessage {
     }
 
     $subject = if ($Untestable) { "Declare $($Rule.ruleId) untestable (#$Number)" } else { "Test $($Rule.ruleId) ($($Rule.title)) (#$Number)" }
-    "$subject`n`n$script:ClaudeCoAuthor"
+    Add-ClaudeCoAuthor -Message $subject
 }
 
 function New-TicketFailureComment {
@@ -1731,145 +1924,7 @@ function ConvertFrom-GitStatus {
         }
     }
 }
-
-Export-ModuleMember -Function Select-NextTicket, Get-DisallowedTicketChange, Measure-RuleDoc, Get-PrdBranch, New-TicketPrompt, New-TicketCommitMessage, New-TicketFailureComment, ConvertFrom-ClaudeResult, ConvertFrom-GitStatus
 #endregion Implement (#63)
-
-$script:RuleReferenceTicketTemplate = @'
-## Parent
-
-@@PRD@@
-
-## What to build
-
-Regenerate `docs/rule-reference.md` now that all new rule tests from this bump have been
-written (or declared untestable). The reference is generated from the editorconfig files and
-the test assembly's `[RuleDoc]` attributes, so it must be regenerated **after** all per-rule
-issues are complete to include the correct test links.
-
-## Acceptance criteria
-
-- [ ] `RuleDocCoverageShould` passes in full (every active rule covered exactly once)
-- [ ] `docs/rule-reference.md` has been regenerated and the new rule IDs appear in it
-- [ ] The file is committed
-
-## How to implement
-
-Run the generation script:
-
-```powershell
-dotnet ./scripts/GenerateRuleReference.cs
-```
-
-Verify the new rule IDs appear in `docs/rule-reference.md`, then commit.
-
-## Blocked by
-
-@@BLOCKERS@@
-
-## User stories addressed
-
-- User story 3 (test suite remains green and package remains releasable)
-
-'@
-
-function New-RuleReferenceTicket {
-    <#
-    .SYNOPSIS
-    Builds the title and body of the final `Update rule reference` Ticket.
-
-    .DESCRIPTION
-    -Blocker lists every per-rule Ticket (e.g. '#141'), one line each; the native blocked-by
-    edges are made separately. With no per-rule Tickets it can start immediately.
-    #>
-    [CmdletBinding()]
-    [OutputType([pscustomobject])]
-    param(
-        [Parameter(Mandatory)]
-        [string] $Prd,
-
-        [Parameter(Mandatory)]
-        [AllowEmptyCollection()]
-        [string[]] $Blocker
-    )
-
-    $blockers = if (@($Blocker).Count -gt 0) { (@($Blocker | ForEach-Object { "- $_" }) -join "`n") } else { 'None — can start immediately.' }
-
-    [pscustomobject]@{
-        Title = 'Update rule reference'
-        Body  = Format-Template -Template $script:RuleReferenceTicketTemplate -Value @{ PRD = $Prd; BLOCKERS = $blockers }
-    }
-}
-
-function New-AnalyzerSetupCommit {
-    <#
-    .SYNOPSIS
-    Builds the branch name and commit message for an Analyzer bump's setup commit.
-
-    .DESCRIPTION
-    The branch is feat/<PRD>-update-packages-YYYY-MM-DD (AGENTS.md's PRD-linked rule, from the
-    PRD title `Update packages YYYY-MM-DD`). The commit message lists every bump. -Prd is the PRD
-    number, or a placeholder such as '<PRD>' on a dry run, which creates no PRD.
-    #>
-    [CmdletBinding()]
-    [OutputType([pscustomobject])]
-    param(
-        [Parameter(Mandatory)]
-        [string] $Prd,
-
-        [Parameter(Mandatory)]
-        [object[]] $Analyzer,
-
-        [Parameter(Mandatory)]
-        [AllowEmptyCollection()]
-        [object[]] $Other,
-
-        [Parameter(Mandatory)]
-        [datetime] $Date
-    )
-
-    $lines = @("Bump analyzer packages for PRD #$Prd", '') +
-        @(@($Analyzer) + @($Other) | ForEach-Object { "Bump $($_.Name) from $($_.From) to $($_.To)" })
-
-    [pscustomobject]@{
-        Branch        = "feat/$Prd-update-packages-$(Get-FactoryDay -Date $Date)"
-        CommitMessage = $lines -join "`n"
-    }
-}
-
-# The files an Analyzer bump's setup commit may change: version references and regenerated
-# analyzer editorconfigs. Build repair (#66) commits its own changes separately.
-$script:SetupChangeAllowList = @(
-    '^Directory\.Packages\.props$'
-    '^packages/Opinionated\.DotNet\.CodingStandards/Opinionated\.DotNet\.CodingStandards\.nuspec$'
-    '^(?:.+/)?[^/]+\.csproj$'
-    '^packages/Opinionated\.DotNet\.CodingStandards/pkgsrc/config/analyzers/Analyzer\.[^/]+\.editorconfig$'
-)
-
-function Get-DisallowedSetupChange {
-    <#
-    .SYNOPSIS
-    Returns the changed files an Analyzer bump's setup commit must not contain.
-
-    .DESCRIPTION
-    Allowed: Directory.Packages.props, the Package's .nuspec, any .csproj and the analyzer
-    editorconfigs under pkgsrc/config/analyzers. Paths are repo-relative; either separator works.
-    #>
-    [CmdletBinding()]
-    [OutputType([string[]])]
-    param(
-        [Parameter(Mandatory)]
-        [AllowEmptyCollection()]
-        [string[]] $Path
-    )
-
-    foreach ($candidate in $Path) {
-        $normalised = $candidate -replace '\\', '/'
-        if (-not ($script:SetupChangeAllowList | Where-Object { $normalised -match $_ })) {
-            $candidate
-        }
-    }
-}
 
 #region Build repair (#66)
 
@@ -2081,20 +2136,14 @@ function New-BuildRepairCommit {
     )
     if ($ruleIds.Count) {
         $lines += "Rules: $($ruleIds -join ', ')"
-        $lines += ''
     }
-    $lines += 'Co-Authored-By: Claude <noreply@anthropic.com>'
-    $lines -join "`n"
+    Add-ClaudeCoAuthor -Message ($lines -join "`n")
 }
-
-Export-ModuleMember -Function Get-RepairDiffViolation, Get-BuildError, New-BuildRepairPrompt, New-BuildRepairCommit
 #endregion Build repair (#66)
-
-Export-ModuleMember -Function Get-DisallowedSetupChange, New-AnalyzerPrd,Read-FactoryState, New-RuleTicket, Read-RuleTicket, New-RuleReferenceTicket, New-AnalyzerSetupCommit, Update-AnalyzerVersion,Get-AddedRulePlan,Find-RuleDoc,Get-RuleTestFile, Get-RuleHelpLink,ConvertTo-TestMethodName, Read-EditorConfigRule, Get-NextVersionTag,Read-OutdatedReport, Get-BundledAnalyzerId, Select-BumpPath, ConvertFrom-ForcePackage, Find-VersionReference, Update-VersionReference, Find-OpenFactoryWork, New-LightweightChange, Get-MergeAction, New-FailureComment, Read-EditorConfigUpdate, Get-NewlyStaleRule
 
 #region Open PR (#64)
 # The open-pr job of an Analyzer bump: the generated changelog section, the freshness re-check's
-# verdict and the PR body. Exported separately so this block merges cleanly with other tickets'.
+# verdict and the PR body.
 
 $script:ChangelogWidth = 90
 
@@ -2435,8 +2484,6 @@ function New-AnalyzerPr {
         CommitMessage = $commit -join "`n"
     }
 }
-
-Export-ModuleMember -Function New-ChangelogSection, Add-ChangelogSection, Get-FreshnessVerdict, Merge-FactoryState, New-AnalyzerPr
 #endregion Open PR (#64)
 
 #region Release (#65)
@@ -2562,15 +2609,12 @@ function New-PublishFailureNote {
     $lines += 'Do not re-run the Factory for this version. Fix the cause, then re-run the failed release.yml jobs, or delete the tag with `scripts/Remove-LastReleaseTag.ps1` and tag again by hand.'
     $lines -join "`n"
 }
-
-Export-ModuleMember -Function Get-FactoryReleaseTag, Get-PublishAction, New-PublishFailureNote
 #endregion Release (#65)
 
 #region Release notes (#67)
 # The open-pr job's best-effort release notes: Claude reads each bumped Bundled analyzer's upstream
 # release notes and writes `### Changed` bullets to one file; these functions read that file and
-# merge its bullets into the changelog. Exported separately so this block merges cleanly with other
-# tickets'.
+# merge its bullets into the changelog.
 
 function Read-ReleaseNote {
     <#
@@ -2754,30 +2798,61 @@ function New-ReleaseNotePrompt {
         OUTPUT_FILE = $OutputFile
     }
 }
-
-$script:ClaudeCoAuthor = 'Co-Authored-By: Claude <noreply@anthropic.com>'
-
-function Add-ClaudeCoAuthor {
-    <#
-    .SYNOPSIS
-    Ends a commit message with the Claude co-author trailer, once.
-
-    .DESCRIPTION
-    Factory commits that contain Claude's edits carry this trailer; the author stays Opinionated
-    Factory.
-    #>
-    [CmdletBinding()]
-    [OutputType([string])]
-    param(
-        [Parameter(Mandatory)]
-        [string] $Message
-    )
-
-    if ($Message -match "(?m)^$([regex]::Escape($script:ClaudeCoAuthor))\s*$") {
-        return $Message
-    }
-    $Message.TrimEnd() + "`n`n" + $script:ClaudeCoAuthor
-}
-
-Export-ModuleMember -Function Read-ReleaseNote, Add-ReleaseNote, Get-ReleaseNoteSource, New-ReleaseNotePrompt, Add-ClaudeCoAuthor
 #endregion Release notes (#67)
+
+# The one list of public functions. Everything else in this file is private.
+Export-ModuleMember -Function @(
+    'Add-ChangelogSection'
+    'Add-ClaudeCoAuthor'
+    'Add-ReleaseNote'
+    'ConvertFrom-ClaudeResult'
+    'ConvertFrom-ForcePackage'
+    'ConvertFrom-GitStatus'
+    'ConvertTo-TestMethodName'
+    'Find-OpenFactoryWork'
+    'Find-RuleDoc'
+    'Find-VersionReference'
+    'Get-AddedRulePlan'
+    'Get-BuildError'
+    'Get-BundledAnalyzerId'
+    'Get-DisallowedSetupChange'
+    'Get-DisallowedTicketChange'
+    'Get-FactoryReleaseTag'
+    'Get-FreshnessVerdict'
+    'Get-MergeAction'
+    'Get-NewlyStaleRule'
+    'Get-NextVersionTag'
+    'Get-PrdBranch'
+    'Get-PublishAction'
+    'Get-ReleaseNoteSource'
+    'Get-RepairDiffViolation'
+    'Get-RuleHelpLink'
+    'Get-RuleTestFile'
+    'Measure-RuleDoc'
+    'Merge-FactoryState'
+    'New-AnalyzerPr'
+    'New-AnalyzerPrd'
+    'New-AnalyzerSetupCommit'
+    'New-BuildRepairCommit'
+    'New-BuildRepairPrompt'
+    'New-ChangelogSection'
+    'New-FailureComment'
+    'New-LightweightChange'
+    'New-PublishFailureNote'
+    'New-ReleaseNotePrompt'
+    'New-RuleReferenceTicket'
+    'New-RuleTicket'
+    'New-TicketCommitMessage'
+    'New-TicketFailureComment'
+    'New-TicketPrompt'
+    'Read-EditorConfigRule'
+    'Read-EditorConfigUpdate'
+    'Read-FactoryState'
+    'Read-OutdatedReport'
+    'Read-ReleaseNote'
+    'Read-RuleTicket'
+    'Select-BumpPath'
+    'Select-NextTicket'
+    'Update-AnalyzerVersion'
+    'Update-VersionReference'
+)
