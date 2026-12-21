@@ -1,0 +1,11 @@
+# global_level must be higher than the NET Analyzer files
+is_global = true
+global_level = 0
+
+# S6617: "Contains" should be used instead of "Any" for simple equality checks
+# Enabled: True, Severity: warning
+dotnet_diagnostic.S6617.severity = warning
+
+# S9500: 'IAsyncDisposable' should be preferred over 'IDisposable' for async cleanup
+# Enabled: True, Severity: warning
+dotnet_diagnostic.S9500.severity = warning

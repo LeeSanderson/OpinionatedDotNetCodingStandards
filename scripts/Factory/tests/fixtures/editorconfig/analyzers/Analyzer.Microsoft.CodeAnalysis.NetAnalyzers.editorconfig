@@ -1,0 +1,13 @@
+# global_level must be higher than the NET Analyzer files
+is_global = true
+global_level = 0
+
+# CA1002: Do not expose generic lists
+# Help link: https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1002
+# Enabled: False, Severity: warning
+dotnet_diagnostic.CA1002.severity = none
+
+# CA2027: Avoid string.Format with a single argument
+# Help link: https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2027
+# Enabled: True, Severity: suggestion
+dotnet_diagnostic.CA2027.severity = warning

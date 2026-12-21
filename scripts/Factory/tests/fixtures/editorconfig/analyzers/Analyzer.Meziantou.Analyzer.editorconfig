@@ -1,0 +1,27 @@
+# global_level must be higher than the NET Analyzer files
+is_global = true
+global_level = 0
+
+# Deliberate severity choices worth recording:
+#
+# MA0214 is kept at suggestion.
+
+# MA0001: StringComparison is missing
+# Help link: https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0001.md
+# Enabled: True, Severity: suggestion
+dotnet_diagnostic.MA0001.severity = none
+
+# MA0165: Make interpolated string
+# Help link: https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0165.md
+# Enabled: True, Severity: silent
+dotnet_diagnostic.MA0165.severity = none
+
+# MA0249: Use 'TimeProvider' instead of 'DateTime.UtcNow'
+# Help link: https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0249.md
+# Enabled: False, Severity: suggestion
+dotnet_diagnostic.MA0249.severity = warning
+
+# MA0250: Do not use "ConfigureAwait(false)" in an ASP.NET Core app
+# Help link: https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0250.md
+# Enabled: True, Severity: warning
+dotnet_diagnostic.MA0250.severity = warning
