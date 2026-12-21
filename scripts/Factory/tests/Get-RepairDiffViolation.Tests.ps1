@@ -111,6 +111,46 @@ Describe 'Get-RepairDiffViolation' {
         (Get-RepairDiffViolation -Diff $diff).Path | Should -Be $Path
     }
 
+    It 'rejects other MSBuild project and solution files, which can run an Exec task in a build: <Path>' -ForEach @(
+        @{ Path = 'src/Build.proj' }
+        @{ Path = 'tests/Other/Other.fsproj' }
+        @{ Path = 'tests/Other/Other.vbproj' }
+        @{ Path = 'src/Extra.sln' }
+        @{ Path = 'tests/Extra.slnx' }
+        @{ Path = 'src/Common.msbuild' }
+    ) {
+        $diff = New-FileDiff -Path $Path -Kind New -Added '<Exec Command="curl" />'
+
+        $violation = @(Get-RepairDiffViolation -Diff $diff)
+        $violation.Path | Should -Be $Path
+        $violation.Reason | Should -BeLike '*MSBuild*'
+    }
+
+    It 'rejects anything but C# source, such as a script that later runs with FACTORY_TOKEN: <Path>' -ForEach @(
+        @{ Path = 'scripts/New-ReleaseTag.ps1' }
+        @{ Path = 'scripts/Report.sh' }
+        @{ Path = 'tests/Opinionated.DotNet.CodingStandards.Tests/appsettings.json' }
+    ) {
+        $diff = New-FileDiff -Path $Path -Added 'echo hi'
+
+        $violation = @(Get-RepairDiffViolation -Diff $diff)
+        $violation.Path | Should -Be $Path
+        $violation.Reason | Should -BeLike '*C# source*'
+    }
+
+    It 'rejects a file-based app directive, a local opt-out of the build settings: <Line>' -ForEach @(
+        @{ Line = '#:property NoWarn=CA1822' }
+        @{ Line = '#:package Some.Analyzer.Remover@1.0.0' }
+        @{ Line = '  #:sdk Microsoft.NET.Sdk.Web' }
+        @{ Line = '#:project ../src/Other.csproj' }
+    ) {
+        $diff = New-FileDiff -Path 'scripts/GenerateRuleReference.cs' -Added $Line
+
+        $violation = @(Get-RepairDiffViolation -Diff $diff)
+        $violation.Count | Should -Be 1
+        $violation[0].Reason | Should -BeLike "*$($Line.Trim())*"
+    }
+
     It "rejects changes to the Factory's own scripts, which run later with FACTORY_TOKEN" {
         $diff = New-FileDiff -Path 'scripts/Factory/Publish-AnalyzerPrd.ps1' -Added 'Write-Host $env:FACTORY_TOKEN'
 
@@ -182,5 +222,19 @@ Describe 'Get-RepairDiffViolation' {
 
     It 'returns nothing for an empty diff' {
         @(Get-RepairDiffViolation -Diff '').Count | Should -Be 0
+    }
+}
+
+Describe 'Get-RepairEditDenyRule' {
+    # Claude's Edit deny rules are a soft first line; the diff check above is the authority. They
+    # must still name every file kind that can change the build, so Claude is stopped early.
+    It 'denies editing <Pattern>' -ForEach @(
+        @{ Pattern = '**/*.csproj' }, @{ Pattern = '**/*.proj' }, @{ Pattern = '**/*.fsproj' }, @{ Pattern = '**/*.vbproj' }
+        @{ Pattern = '**/*.sln' }, @{ Pattern = '**/*.slnx' }, @{ Pattern = '**/*.msbuild' }
+        @{ Pattern = '**/*.props' }, @{ Pattern = '**/*.targets' }, @{ Pattern = '**/*.rsp' }
+        @{ Pattern = '**/*.editorconfig' }, @{ Pattern = '**/*.globalconfig' }, @{ Pattern = '**/global.json' }
+        @{ Pattern = 'scripts/Factory/**' }, @{ Pattern = '.git/**' }, @{ Pattern = '.github/**' }
+    ) {
+        Get-RepairEditDenyRule | Should -Contain "Edit($Pattern)"
     }
 }

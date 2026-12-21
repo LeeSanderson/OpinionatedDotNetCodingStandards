@@ -43,6 +43,40 @@ Describe 'Get-FreshnessVerdict' {
         $verdict.Message | Should -BeLike '*resume_prd: 140*'
         $verdict.Message | Should -BeLike '*Nothing was pushed*'
     }
+
+    # A later run is blocked while the PRD is open, and a dispatch with resume_prd re-checks and
+    # fails again until the branch is on the newer version with Tickets for its rules. Only the
+    # skill's Extend step does that, so the message must send the maintainer there.
+    It 'points a Fail at the Extend recovery, not at waiting for a later run' {
+        $verdict = Get-FreshnessVerdict -Analyzer $meziantou -Other @() -Update $newRules -Prd 140
+
+        $verdict.Message | Should -BeLike '*/update-nuget-packages*'
+        $verdict.Message | Should -BeLike '*Extend*'
+        $verdict.Message | Should -BeLike '*AGENTS.md*'
+        $verdict.Message | Should -Not -BeLike '*later run*'
+    }
+}
+
+Describe 'Get-StaleRuleWarning' {
+    It 'warns about each newly stale rule that still has a Positive test' {
+        $docs = @(
+            [pscustomobject]@{ RuleId = 'MA0212'; Path = 'MeziantouAnalyzers/MeziantouAnalyzersCoreShould.cs'; MethodName = 'ProhibitThing' }
+            [pscustomobject]@{ RuleId = 'MA0300'; Path = 'UntestableRules.cs'; MethodName = '' }
+        )
+        $stale = @(
+            [pscustomobject]@{ Id = 'MA0212'; Package = 'Meziantou.Analyzer' }
+            [pscustomobject]@{ Id = 'MA0300'; Package = 'Meziantou.Analyzer' }
+            [pscustomobject]@{ Id = 'MA0301'; Package = 'Meziantou.Analyzer' }
+        )
+
+        Get-StaleRuleWarning -NewlyStale $stale -RuleDoc $docs | Should -Be @(
+            'MA0212 is no longer reported by Meziantou.Analyzer, but MeziantouAnalyzers/MeziantouAnalyzersCoreShould.cs still tests it (ProhibitThing). Move it to UntestableRules.cs by hand.'
+        )
+    }
+
+    It 'returns nothing when no stale rule has a Positive test' {
+        @(Get-StaleRuleWarning -NewlyStale @() -RuleDoc @()).Count | Should -Be 0
+    }
 }
 
 Describe 'Merge-FactoryState' {

@@ -88,19 +88,21 @@ CI runs the full test suite on the PR. Report the PR and its merge, then clean u
 3. Build: `dotnet build Opinionated.DotNet.CodingStandards.slnx -c Release | Tee-Object "$out/prepare/build.log"`.
    When it is red, a new Rule fires on the repo's own code (Dogfooding). Repair it under the
    Factory's build-repair boundary:
-   - `git add --all` first, so the bump is staged and your repair is the unstaged diff. Mark
-     any file you create with `git add --intent-to-add`, so the diff includes it.
-   - Change code under `src/`, `tests/` and `scripts/` only (never `scripts/Factory/`). Every
-     Severity, editorconfig and Payload file stays as generated, and the fix is real code, not
-     a suppression.
-   - Check the repair, rebuild, and commit only its paths:
+   - `git add --all` first, so the bump is staged and your repair is the unstaged diff.
+   - Change C# files (`*.cs`) under `src/`, `tests/` and `scripts/` only (never
+     `scripts/Factory/`). Every Severity, editorconfig, MSBuild and Payload file stays as
+     generated, and the fix is real code, not a suppression or a `#:` directive.
+   - Check the repair with the Factory's own diff (new files included), rebuild, and commit
+     only its paths:
      ```powershell
+     . ./scripts/Factory/Actions.ps1; . ./scripts/Factory/BuildRepair.ps1
      Import-Module ./scripts/Factory/Factory.psm1 -Force
-     $diff = git -c core.quotePath=true diff --no-renames --no-color --unified=0 --src-prefix=a/ --dst-prefix=b/
-     Get-RepairDiffViolation -Diff ($diff -join "`n")   # must return nothing
+     $bumpTree = (git write-tree).Trim(); $repairTree = Get-WorkingTree
+     Get-RepairDiffViolation -Diff (Get-RepairDiff -From $bumpTree -To $repairTree)   # must return nothing
      dotnet build Opinionated.DotNet.CodingStandards.slnx -c Release
+     $paths = @(Get-RepairPath -From $bumpTree -To $repairTree)
      $message = New-BuildRepairCommit -BuildError (Get-BuildError -Log (Get-Content "$out/prepare/build.log" -Raw))
-     git commit --only -m $message -- <repaired paths>
+     git add -- @paths; git commit --only -m $message -- @paths
      ```
    **Checkpoint:** when a green build would need a Severity change, stop and ask the user.
    That is always a human decision.
@@ -116,49 +118,35 @@ CI runs the full test suite on the PR. Report the PR and its merge, then clean u
 
 ## 4. Tickets
 
-Work the PRD's Tickets one at a time in this checkout, on `branch`. The test harness needs a
-real `.git` directory, so never use a worktree, and two Tickets at once corrupt the shared
-`bin/`/`obj/`. Pick the next Ticket with the Factory's rule:
+Work the PRD's Tickets one at a time in this checkout. The test harness needs a real `.git`
+directory, so never use a worktree, and two Tickets at once corrupt the shared `bin/`/`obj/`.
+The Factory's implement script drives the loop; with `-Local` you are its Claude step:
 
 ```powershell
-Import-Module ./scripts/Factory/Factory.psm1 -Force
-$repo = gh repo view --json nameWithOwner --jq .nameWithOwner
-$tickets = @(gh api --paginate --slurp "repos/$repo/issues/$PRD/sub_issues?per_page=100" | ConvertFrom-Json | ForEach-Object { $_ } |
-    ForEach-Object { $_ | Add-Member -NotePropertyName blocked_by -NotePropertyValue @(gh api "repos/$repo/issues/$($_.number)/dependencies/blocked_by" | ConvertFrom-Json) -PassThru })
-Select-NextTicket -Ticket $tickets -Exclude <Tickets that failed this run>
+./scripts/Factory/Invoke-FactoryImplement.ps1 -Prd $PRD -Local -ArtifactDirectory "$out/implement"
 ```
 
-For a **rule Ticket** (`Test <ID>`), the Ticket body is the spec: target file, Rule doc
-template and the precondition checklist to exhaust before declaring a rule untestable. Write
-the test with the `tdd` skill and AGENTS.md §How to add a new rule test. Then run the Factory's
-Ticket checks; all must pass:
+Each call switches to the PRD branch if needed (from a clean tree only), picks the next Ticket
+with the Factory's rule (lowest number, no open blocker), and then:
 
-```powershell
-$rule = Read-RuleTicket -Body (gh issue view <n> --json body --jq .body | Out-String)
-$changed = @(ConvertFrom-GitStatus -Text ((git status --porcelain=v1 -z --untracked-files=all) -join "`n"))
-Get-DisallowedTicketChange -Path $changed -Rule $rule                                                                              # must return nothing
-$doc = Measure-RuleDoc -Root tests/Opinionated.DotNet.CodingStandards.Tests -RuleId $rule.ruleId                                   # Passed must be true
-dotnet build Opinionated.DotNet.CodingStandards.slnx
-dotnet test --no-build -- --filter-method "*$($doc.MethodName)*"                                                                    # skip when $doc.Untestable
-```
+- **Rule Ticket, clean tree:** writes its body to `$out/implement/ticket-<n>.md`, prints
+  `output ticket=<n>` and stops. The body is the spec: target file, Rule doc template and the
+  precondition checklist to exhaust before declaring a rule untestable. Write the test with the
+  `tdd` skill and AGENTS.md §How to add a new rule test, then run the script again.
+- **Rule Ticket, changed tree:** runs the Factory's checks on your change (allow-list, exactly
+  one Rule doc, build, filtered test). Pass: it commits, pushes, closes the Ticket and goes on.
+  Fail: it prints the failed check, keeps your tree and exits 1.
+- **`Update rule reference` Ticket:** does it itself, as in the Factory.
 
-Commit with `git commit -m (New-TicketCommitMessage -Rule $rule -Number <n> [-Untestable])`.
-
-For the **`Update rule reference` Ticket**, follow its body: the full Rule doc coverage test
-passes, then `dotnet ./scripts/GenerateRuleReference.cs` regenerates `docs/rule-reference.md`.
-Commit with `New-TicketCommitMessage -Number <n> -RuleReference`.
-
-After each commit, `git push origin HEAD`, then close the Ticket with a comment naming the
-commit and branch. **Checkpoint:** when a Ticket's checks fail and you can't fix it, ask the
-user whether to retry, take another approach, or stop with the Ticket open. Step 5 needs every
-sub-issue of the PRD closed.
+Repeat until it reports no open Ticket. **Checkpoint:** when a Ticket's checks fail and you
+can't fix it, ask the user whether to retry, take another approach, or leave it open (run again
+with `-Skip <n>`). Step 5 needs every sub-issue of the PRD closed.
 
 ## 5. Changelog and PR
 
-1. Re-check freshness. `-DryRun` here only keeps the script from commenting on the PRD, so a
-   failure comes to you instead:
+1. Re-check freshness. The script never comments on the PRD; a failure comes to you:
    ```powershell
-   ./scripts/Factory/Invoke-FreshnessRecheck.ps1 -Prd $PRD -OutputDirectory "$out/open-pr" -DryRun
+   ./scripts/Factory/Invoke-FreshnessRecheck.ps1 -Prd $PRD -OutputDirectory "$out/open-pr"
    dotnet tool run dotnet-outdated Opinionated.DotNet.CodingStandards.slnx --fail-on-updates
    ```
    Newer packages without new rules are folded into the working tree automatically.
@@ -168,7 +156,8 @@ sub-issue of the PRD closed.
      create a Ticket from `New-RuleTicket` (a sub-issue of the PRD, and a blocker of the
      `Update rule reference` Ticket, reopened if closed). Add the rules and the new analyzer
      version to the PRD body's `factory-state` comment, so the changelog lists them. Commit
-     and push the bump, then go back to step 4.
+     and push the bump, then go back to step 4. This is also how the maintainer recovers from
+     the Factory's freshness failure (AGENTS.md §Factory).
    - **Stop:** `git restore .` and leave the PRD open. CI's outdated gate blocks the PR until
      the newer version is covered.
 2. Write the changelog section, PR body and commit message:

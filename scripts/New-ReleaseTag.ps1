@@ -7,7 +7,16 @@ param(
     [switch] $Force,
     # Skip only the full test suite. Dependency sync, rule reference, import casing and the
     # changelog heading checks still run.
-    [switch] $SkipTests
+    [switch] $SkipTests,
+    # Run every check, then stop before tagging. The Factory runs this in a job without
+    # FACTORY_TOKEN, because the checks build and run repo code (the Rule reference check loads the
+    # test assembly).
+    [switch] $ChecksOnly,
+    # Skip the dependency sync, Rule reference and import casing checks: the Factory ran them
+    # with -ChecksOnly in a separate job, on -ExpectedCommit. The changelog heading is still checked.
+    [switch] $SkipChecks,
+    # Fail unless main is at this commit after the pull, so the tag goes on the commit that was checked.
+    [string] $ExpectedCommit
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,17 +41,29 @@ Write-Host "Pulling latest changes..."
 git pull
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "Checking NuGet dependency sync..."
-dotnet ./scripts/CheckNugetDependenciesMatchProps.cs
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($ExpectedCommit) {
+    $head = (git rev-parse HEAD).Trim()
+    if ($head -ne $ExpectedCommit) {
+        Write-Error "main is at $head, not the checked commit $ExpectedCommit. Something merged after the checks ran; release by hand."
+        exit 1
+    }
+}
 
-Write-Host "Checking rule reference..."
-dotnet ./scripts/GenerateRuleReference.cs --check
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($SkipChecks) {
+    Write-Host "Skipping dependency sync, rule reference and import casing checks (-SkipChecks)."
+} else {
+    Write-Host "Checking NuGet dependency sync..."
+    dotnet ./scripts/CheckNugetDependenciesMatchProps.cs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "Checking MSBuild import path casing..."
-dotnet ./scripts/CheckImportPathCasing.cs
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Host "Checking rule reference..."
+    dotnet ./scripts/GenerateRuleReference.cs --check
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    Write-Host "Checking MSBuild import path casing..."
+    dotnet ./scripts/CheckImportPathCasing.cs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
 
 Import-Module (Join-Path $PSScriptRoot 'Factory' 'Factory.psm1') -Force
 
@@ -76,6 +97,11 @@ if ($SkipTests) {
     # --max-threads goes after the bare '--' because the test project runs on Microsoft.Testing.Platform.
     dotnet test -- --max-threads 3
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+if ($ChecksOnly) {
+    Write-Host "Every check passed for $newTag (-ChecksOnly); no tag created."
+    exit 0
 }
 
 git tag $newTag

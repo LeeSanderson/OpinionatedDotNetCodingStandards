@@ -19,8 +19,8 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)]
-    [int] $Prd,
+    # 0 for an Analyzer dry run, which has no PRD: the PR body and branch then say <PRD>.
+    [int] $Prd = 0,
 
     [Parameter(Mandatory)]
     [string] $StatePath,

@@ -19,7 +19,9 @@
     it), branch, ticket_count (per-rule Tickets). prd_number and branch are empty on a dry run.
 
     Dry run: writes prd-body.md, ticket-<RuleId>.md, ticket-update-rule-reference.md,
-    commit-message.txt, changes.diff and bump.json to -ArtifactDirectory.
+    commit-message.txt, changes.diff and bump.json to -ArtifactDirectory. changes.diff runs from
+    -DiffBase (the commit the job checked out), so it holds a build repair commit as well as the
+    staged bump; the implement and open-pr dry runs replay it with Import-SetupDiff.
 
     -Local is for a maintainer running /update-nuget-packages: git and `gh` use the caller's own
     credentials and login instead of FACTORY_TOKEN, and the commit uses the caller's git identity.
@@ -37,6 +39,9 @@ param(
 
     [string] $ArtifactDirectory = (Join-Path ([System.IO.Path]::GetTempPath()) 'factory-artifacts'),
 
+    # Dry run: the commit changes.diff starts from (the workflow passes github.sha).
+    [string] $DiffBase = 'HEAD',
+
     # Use the caller's own git credentials, gh login and git identity (a local run).
     [switch] $Local,
 
@@ -46,6 +51,9 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Actions.ps1')
 Import-Module (Join-Path $PSScriptRoot 'Factory.psm1') -Force
+if (-not $Local) {
+    Enable-FactoryGitIsolation
+}
 
 Set-ActionOutput -Name 'prd_number' -Value ''
 Set-ActionOutput -Name 'branch' -Value ''
@@ -62,14 +70,8 @@ try {
     $tickets = @($plan | Where-Object { -not $_.HasRuleDoc })
     Set-ActionOutput -Name 'ticket_count' -Value "$($tickets.Count)"
 
-    # A newly stale rule with a Positive test keeps its Rule doc, but the test now fails because
-    # the analyzer no longer reports it. No Ticket covers that; flag it for the maintainer.
-    $docs = @(Find-RuleDoc -Root 'tests/Opinionated.DotNet.CodingStandards.Tests')
-    foreach ($rule in $newlyStale) {
-        $test = $docs | Where-Object { $_.RuleId -ieq $rule.Id -and $_.MethodName } | Select-Object -First 1
-        if ($test) {
-            Write-Host "::warning title=Newly stale rule has a Positive test::$($rule.Id) is no longer reported by $($rule.Package), but $($test.Path) still tests it ($($test.MethodName)). Move it to UntestableRules.cs by hand."
-        }
+    foreach ($warning in Get-StaleRuleWarning -NewlyStale $newlyStale -RuleDoc @(Find-RuleDoc -Root 'tests/Opinionated.DotNet.CodingStandards.Tests')) {
+        Write-Host "::warning title=Newly stale rule has a Positive test::$warning"
     }
 
     $prd = New-AnalyzerPrd -Analyzer $analyzers -Other $others -Rule $plan -NewlyStale $newlyStale -Date $date -RunUrl (Get-RunUrl)
@@ -96,7 +98,7 @@ try {
         & $write 'ticket-update-rule-reference.md' (New-RuleReferenceTicket -Prd '#<PRD>' -Blocker $blockers).Body
         $commit = New-AnalyzerSetupCommit -Prd '<PRD>' -Analyzer $analyzers -Other $others -Date $date
         & $write 'commit-message.txt' $commit.CommitMessage
-        Invoke-Native git diff --cached | Set-Content -LiteralPath (Join-Path $ArtifactDirectory 'changes.diff')
+        & $write 'changes.diff' (Get-SetupDiff -Base $DiffBase)
         Copy-Item -LiteralPath $BumpPath -Destination (Join-Path $ArtifactDirectory 'bump.json')
 
         $ticketList = (@($tickets | ForEach-Object { "- Test $($_.RuleId) ($($_.Title)) -> ``$($_.TargetFile)``" }) + '- Update rule reference') -join "`n"
@@ -167,7 +169,12 @@ try {
     try {
         Set-Content -LiteralPath $messageFile -Value $commit.CommitMessage -NoNewline
         Invoke-Native git switch --create $commit.Branch | Out-Null
-        Invoke-FactoryCommit -MessagePath $messageFile -AuthorName $AuthorName -AuthorEmail $AuthorEmail -Local:$Local
+        if ($Local) {
+            Invoke-FactoryCommit -MessagePath $messageFile -Local
+        }
+        else {
+            Invoke-FactoryCommit -MessagePath $messageFile -AuthorName $AuthorName -AuthorEmail $AuthorEmail
+        }
     }
     finally {
         Remove-Item -LiteralPath $messageFile -Force -ErrorAction SilentlyContinue

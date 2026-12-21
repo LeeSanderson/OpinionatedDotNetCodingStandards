@@ -27,7 +27,8 @@
     with the failed check and Claude's summary, and moves on.
 
     It stops taking new Tickets after -StopAfterMinutes, and fails when any Ticket is still open,
-    saying how to resume (dispatch with resume_prd).
+    saying how to resume (dispatch with resume_prd). The defaults keep the worst case inside the
+    job's 355 minutes: 240 + one Ticket (50 Claude + 20 build + 30 test) + setup and upload.
 
     Modes:
       -Prd N            Tickets come from the PRD's sub-issues on GitHub; the PRD's branch is
@@ -36,6 +37,18 @@
       -TicketDirectory  Dry run of a new Analyzer bump, which has no PRD: the Tickets are prepare's
                         dry-run bodies (ticket-<RuleId>.md), and -SetupDiffPath (its changes.diff)
                         is applied and committed locally first. Implements one Ticket.
+      -Prd N -Local     A maintainer's run (/update-nuget-packages), where the caller is the Claude
+                        step: no claude -p, no sandbox user, no FACTORY_TOKEN; gh, git and the git
+                        identity are the caller's own. Each call checks out the PRD branch if
+                        needed, then takes the next Ticket:
+                        - a rule Ticket and a clean tree: writes the Ticket body to
+                          -ArtifactDirectory/ticket-<n>.md, sets the `ticket` output and stops, so
+                          the caller can write the test;
+                        - a rule Ticket and a changed tree: runs the checks on the caller's
+                          changes. Pass: commit, push, close, and go on. Fail: print the failed
+                          check, keep the tree as it is, exit 1;
+                        - the `Update rule reference` Ticket: does it, as in the Factory.
+                        -Skip lists Tickets to leave open this call.
 
     Step outputs: prd_number, branch, open_tickets. Everything the run did (prompts, Claude's JSON,
     build and test logs, checks.json and the diff of each Ticket, results.json) is written to
@@ -57,7 +70,11 @@ param(
 
     [int] $TicketTimeoutMinutes = 50,
 
-    [int] $StopAfterMinutes = 290,
+    [int] $StopAfterMinutes = 240,
+
+    [int] $BuildTimeoutMinutes = 20,
+
+    [int] $TestTimeoutMinutes = 30,
 
     [string] $PromptPath = (Join-Path $PSScriptRoot 'prompts' 'implement-ticket.md'),
 
@@ -66,6 +83,12 @@ param(
     [string] $AuthorEmail = 'opinionated-factory@users.noreply.github.com',
 
     [string] $ArtifactDirectory = (Join-Path ([System.IO.Path]::GetTempPath()) 'factory-implement'),
+
+    # A maintainer's run: the caller writes each test (see .DESCRIPTION).
+    [switch] $Local,
+
+    # Tickets to leave open this run (Local).
+    [int[]] $Skip = @(),
 
     [switch] $DryRun
 )
@@ -83,13 +106,21 @@ if ($fromGitHub -eq [bool]$TicketDirectory) {
 if (-not $fromGitHub -and -not $DryRun) {
     throw '-TicketDirectory is for dry runs only.'
 }
-if ([string]::IsNullOrWhiteSpace($Model)) {
+if ($Local -and (-not $fromGitHub -or $DryRun)) {
+    throw '-Local works on a PRD (-Prd) and makes real commits; it takes no -DryRun.'
+}
+if (-not $Local -and [string]::IsNullOrWhiteSpace($Model)) {
     throw 'No model: pass -Model or set FACTORY_MODEL_TICKET.'
+}
+if (-not $Local) {
+    # Claude's code was built and tested on this runner; no hook or global git config may run.
+    Enable-FactoryGitIsolation
 }
 
 Set-ActionOutput -Name 'prd_number' -Value $(if ($fromGitHub) { "$Prd" } else { '' })
 Set-ActionOutput -Name 'branch' -Value ''
 Set-ActionOutput -Name 'open_tickets' -Value ''
+Set-ActionOutput -Name 'ticket' -Value ''
 
 $template = Get-Content -LiteralPath $PromptPath -Raw
 $testRoot = 'tests/Opinionated.DotNet.CodingStandards.Tests'
@@ -106,34 +137,31 @@ $ticketAllowedTools = @(
     'WebFetch(domain:learn.microsoft.com)', 'WebFetch(domain:rules.sonarsource.com)'
 )
 
-# A simple function using $args, so git options such as -c or -z are never bound as PowerShell
-# parameters. Hooks never run: the working tree was written by untrusted code.
-function Invoke-Git {
-    $output = & git -c core.hooksPath=/dev/null @args
-    if ($LASTEXITCODE -ne 0) {
-        throw "'git $($args -join ' ')' failed with exit code $LASTEXITCODE."
-    }
-    $output
-}
-
 function Get-ChangedPath {
-    $status = @(Invoke-Git status --porcelain=v1 -z --untracked-files=all) -join "`n"
+    $status = @(Invoke-Native git status --porcelain=v1 -z --untracked-files=all) -join "`n"
     @(ConvertFrom-GitStatus -Text $status)
 }
 
 function Reset-WorkingTree {
-    Invoke-Git reset --hard --quiet HEAD | Out-Null
-    Invoke-Git clean -fd --quiet | Out-Null
+    Invoke-Native git reset --hard --quiet HEAD | Out-Null
+    Invoke-Native git clean -fd --quiet | Out-Null
 }
 
 # Runs dotnet in the sandbox, teeing its output to a log. Returns $true when it exits 0.
+# -Local runs it as the caller, who wrote the code.
 function Invoke-SandboxDotnet {
-    param([string[]] $Arguments, [string] $LogPath, [int] $TimeoutMinutes = 60)
+    param([string[]] $Arguments, [string] $LogPath, [int] $TimeoutMinutes)
 
     Write-Host "dotnet $($Arguments -join ' ')"
+    if ($Local) {
+        & dotnet @Arguments 2>&1 | Tee-Object -FilePath $LogPath | Write-Host
+        return $LASTEXITCODE -eq 0
+    }
     Invoke-FactorySandbox -FilePath 'dotnet' -ArgumentList $Arguments -TimeoutMinutes $TimeoutMinutes 2>&1 |
         Tee-Object -FilePath $LogPath | Write-Host
-    $LASTEXITCODE -eq 0
+    $passed = $LASTEXITCODE -eq 0
+    Stop-FactorySandboxProcess
+    $passed
 }
 
 function Get-LogTail {
@@ -146,17 +174,17 @@ function Get-LogTail {
 function Save-Diff {
     param([string] $Directory)
     # Intent-to-add makes new files show in the diff without staging their content.
-    $untracked = @(Invoke-Git ls-files --others --exclude-standard)
-    if ($untracked.Count -gt 0) { Invoke-Git add --intent-to-add -- @untracked | Out-Null }
-    Invoke-Git diff | Set-Content -LiteralPath (Join-Path $Directory 'changes.diff')
-    if ($untracked.Count -gt 0) { Invoke-Git reset --quiet -- @untracked | Out-Null }
+    $untracked = @(Invoke-Native git ls-files --others --exclude-standard)
+    if ($untracked.Count -gt 0) { Invoke-Native git add --intent-to-add '--' @untracked | Out-Null }
+    Invoke-Native git diff | Set-Content -LiteralPath (Join-Path $Directory 'changes.diff')
+    if ($untracked.Count -gt 0) { Invoke-Native git reset --quiet '--' @untracked | Out-Null }
 }
 
 function Publish-TicketCommit {
     param([int] $Number, [string] $Message, [object] $Rule)
 
-    Invoke-Git add --all | Out-Null
-    $staged = @(Invoke-Git diff --cached --name-only)
+    Invoke-Native git add --all | Out-Null
+    $staged = @(Invoke-Native git diff --cached --name-only)
     if ($Rule) {
         # The build and tests ran after the allow-list check; check what is really committed.
         $disallowed = @(Get-DisallowedTicketChange -Path $staged -Rule $Rule)
@@ -167,10 +195,15 @@ function Publish-TicketCommit {
 
     $messageFile = Join-Path $ArtifactDirectory "commit-message-$Number.txt"
     Set-Content -LiteralPath $messageFile -Value $Message -NoNewline
-    Invoke-Git -c "user.name=$AuthorName" -c "user.email=$AuthorEmail" commit --quiet --file $messageFile | Out-Null
-    $sha = (Invoke-Git rev-parse HEAD).Trim()
-    Invoke-WithFactoryGitCredential {
-        Invoke-Git push --quiet origin "HEAD:refs/heads/$script:branch" | Out-Null
+    if ($Local) {
+        Invoke-FactoryCommit -MessagePath $messageFile -Local
+    }
+    else {
+        Invoke-FactoryCommit -MessagePath $messageFile -AuthorName $AuthorName -AuthorEmail $AuthorEmail
+    }
+    $sha = (Invoke-Native git rev-parse HEAD).Trim()
+    Invoke-WithFactoryGitCredential -Local:$Local {
+        Invoke-Native git push --quiet origin "HEAD:refs/heads/$script:branch" | Out-Null
     }
     $sha
 }
@@ -179,11 +212,13 @@ function Publish-TicketCommit {
 
 $repository = ''
 if ($fromGitHub) {
-    if (-not $DryRun) {
-        $env:GH_TOKEN = $env:FACTORY_TOKEN
-    }
-    if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
-        throw 'No GitHub token: a real run uses FACTORY_TOKEN; a dry run needs GH_TOKEN to read the Tickets.'
+    if (-not $Local) {
+        if (-not $DryRun) {
+            $env:GH_TOKEN = $env:FACTORY_TOKEN
+        }
+        if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
+            throw 'No GitHub token: a real run uses FACTORY_TOKEN; a dry run needs GH_TOKEN to read the Tickets.'
+        }
     }
     $repository = if ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { (Invoke-Native gh repo view --json nameWithOwner --jq .nameWithOwner).Trim() }
 
@@ -191,9 +226,22 @@ if ($fromGitHub) {
     $script:branch = Get-PrdBranch -Number $Prd -Title $prdTitle
     Write-Host "Implementing the Tickets of PRD #$Prd ($prdTitle) on $script:branch."
 
-    $fetch = { Invoke-Git fetch --quiet --depth=1 origin "+refs/heads/$($script:branch):refs/remotes/origin/$($script:branch)" | Out-Null }
-    if ($env:FACTORY_TOKEN) { Invoke-WithFactoryGitCredential $fetch } else { & $fetch }
-    Invoke-Git switch --quiet --force-create $script:branch "origin/$script:branch" | Out-Null
+    $current = (Invoke-Native git rev-parse --abbrev-ref HEAD).Trim()
+    if ($Local) {
+        # Never discard the caller's work: switch only from a clean tree.
+        if ($current -ne $script:branch) {
+            if (@(Get-ChangedPath).Count -gt 0) {
+                throw "The checkout is on '$current' with uncommitted changes. Commit or stash them, then run again; the Tickets are done on '$($script:branch)'."
+            }
+            Invoke-Native git fetch --quiet origin "+refs/heads/$($script:branch):refs/remotes/origin/$($script:branch)" | Out-Null
+            Invoke-Native git switch --quiet $script:branch | Out-Null
+        }
+    }
+    else {
+        $fetch = { Invoke-Native git fetch --quiet --depth=1 origin "+refs/heads/$($script:branch):refs/remotes/origin/$($script:branch)" | Out-Null }
+        if ($env:FACTORY_TOKEN) { Invoke-WithFactoryGitCredential $fetch } else { & $fetch }
+        Invoke-Native git switch --quiet --force-create $script:branch "origin/$script:branch" | Out-Null
+    }
     Set-ActionOutput -Name 'branch' -Value $script:branch
 
     $getTickets = {
@@ -210,10 +258,8 @@ if ($fromGitHub) {
 else {
     $script:branch = ''
     if ($SetupDiffPath) {
-        # Recreate prepare's bump locally; the commit never leaves this runner.
-        Invoke-Git apply --whitespace=nowarn $SetupDiffPath | Out-Null
-        Invoke-Git add --all | Out-Null
-        Invoke-Git -c "user.name=$AuthorName" -c "user.email=$AuthorEmail" commit --quiet --message 'Dry run: prepare''s setup changes' | Out-Null
+        # Recreate prepare's bump (and any build repair) locally; the commit never leaves this runner.
+        Import-SetupDiff -Path $SetupDiffPath
     }
     $files = @(Get-ChildItem -LiteralPath $TicketDirectory -Filter 'ticket-*.md' | Where-Object Name -NE 'ticket-update-rule-reference.md' | Sort-Object Name)
     $directoryTickets = @(for ($i = 0; $i -lt $files.Count; $i++) {
@@ -225,15 +271,21 @@ else {
 
 # --- Checks ----------------------------------------------------------------------------------
 
+# Runs Claude on a rule Ticket, then the checks. -Local skips Claude: the caller already wrote the
+# change.
 function Invoke-RuleTicket {
     param([object] $Ticket, [string] $Directory)
 
     $rule = Read-RuleTicket -Body $Ticket.body
-    $prompt = New-TicketPrompt -Template $template -Number $Ticket.number -Body $Ticket.body
-    Set-Content -LiteralPath (Join-Path $Directory 'prompt.md') -Value $prompt
+    $claude = $null
+    if (-not $Local) {
+        $prompt = New-TicketPrompt -Template $template -Number $Ticket.number -Body $Ticket.body
+        Set-Content -LiteralPath (Join-Path $Directory 'prompt.md') -Value $prompt
 
-    $claude = Invoke-FactoryClaude -Prompt $prompt -Model $Model -MaxTurns $MaxTurns -Tool $ticketTools -AllowedTool $ticketAllowedTools `
-        -TimeoutMinutes $TicketTimeoutMinutes -ResultPath (Join-Path $Directory 'claude-result.json')
+        $claude = Invoke-FactoryClaude -Prompt $prompt -Model $Model -MaxTurns $MaxTurns -Tool $ticketTools -AllowedTool $ticketAllowedTools `
+            -TimeoutMinutes $TicketTimeoutMinutes -ResultPath (Join-Path $Directory 'claude-result.json')
+        Stop-FactorySandboxProcess
+    }
 
     # Claude's own report never decides: every Ticket goes through the checks.
     $checks = [System.Collections.Generic.List[object]]::new()
@@ -258,10 +310,13 @@ function Invoke-RuleTicket {
         }
         else {
             & $pass 'Rule doc' $(if ($doc.Untestable) { "Untestable, in $($doc.Path)" } else { "$($doc.MethodName) in $($doc.Path)" })
-            # Build from scratch, so nothing Claude left in ignored build output is reused.
-            Invoke-Git clean -fdX --quiet | Out-Null
+            # Build from scratch, so nothing Claude left in ignored build output is reused. A local
+            # run keeps the maintainer's ignored files (IDE settings and the like).
+            if (-not $Local) {
+                Invoke-Native git clean -fdX --quiet | Out-Null
+            }
             $buildLog = Join-Path $Directory 'build.log'
-            if (-not (Invoke-SandboxDotnet -Arguments @('build', $solution) -LogPath $buildLog)) {
+            if (-not (Invoke-SandboxDotnet -Arguments @('build', $solution) -LogPath $buildLog -TimeoutMinutes $BuildTimeoutMinutes)) {
                 & $fail 'Build' "``dotnet build`` failed:`n`n$(Get-LogTail $buildLog)"
             }
             else {
@@ -271,7 +326,7 @@ function Invoke-RuleTicket {
                 }
                 else {
                     $testLog = Join-Path $Directory 'test.log'
-                    if (-not (Invoke-SandboxDotnet -Arguments @('test', '--no-build', '--', '--filter-method', "*$($doc.MethodName)*") -LogPath $testLog)) {
+                    if (-not (Invoke-SandboxDotnet -Arguments @('test', '--no-build', '--', '--filter-method', "*$($doc.MethodName)*") -LogPath $testLog -TimeoutMinutes $TestTimeoutMinutes)) {
                         & $fail 'Test' "``dotnet test --no-build -- --filter-method `"*$($doc.MethodName)*`"`` failed:`n`n$(Get-LogTail $testLog)"
                     }
                     else {
@@ -304,13 +359,13 @@ function Invoke-RuleReferenceTicket {
     $generateLog = Join-Path $Directory 'generate.log'
     $testLog = Join-Path $Directory 'test.log'
 
-    if (-not (Invoke-SandboxDotnet -Arguments @('build', $solution) -LogPath $buildLog)) {
+    if (-not (Invoke-SandboxDotnet -Arguments @('build', $solution) -LogPath $buildLog -TimeoutMinutes $BuildTimeoutMinutes)) {
         $checks.Add([pscustomobject]@{ Name = 'Build'; Passed = $false; Detail = "``dotnet build`` failed:`n`n$(Get-LogTail $buildLog)" })
     }
-    elseif (-not (Invoke-SandboxDotnet -Arguments @('test', '--no-build', '--', '--filter-class', '*RuleDocCoverageShould*') -LogPath $testLog)) {
+    elseif (-not (Invoke-SandboxDotnet -Arguments @('test', '--no-build', '--', '--filter-class', '*RuleDocCoverageShould*') -LogPath $testLog -TimeoutMinutes $TestTimeoutMinutes)) {
         $checks.Add([pscustomobject]@{ Name = 'Rule coverage'; Passed = $false; Detail = "``RuleDocCoverageShould`` failed:`n`n$(Get-LogTail $testLog)" })
     }
-    elseif (-not (Invoke-SandboxDotnet -Arguments @('scripts/GenerateRuleReference.cs') -LogPath $generateLog)) {
+    elseif (-not (Invoke-SandboxDotnet -Arguments @('scripts/GenerateRuleReference.cs') -LogPath $generateLog -TimeoutMinutes $BuildTimeoutMinutes)) {
         $checks.Add([pscustomobject]@{ Name = 'Generate'; Passed = $false; Detail = "``dotnet scripts/GenerateRuleReference.cs`` failed:`n`n$(Get-LogTail $generateLog)" })
     }
     else {
@@ -337,7 +392,8 @@ function Invoke-RuleReferenceTicket {
 
 # --- Loop ------------------------------------------------------------------------------------
 
-$tried = [System.Collections.Generic.List[int]]::new()
+$tried = [System.Collections.Generic.List[int]]::new([int[]]@($Skip))
+$handedOver = $null
 $results = [System.Collections.Generic.List[object]]::new()
 $stoppedForTime = $false
 
@@ -360,6 +416,15 @@ while ($true) {
         $isRuleTicket = $true
         try { Read-RuleTicket -Body $next.body | Out-Null } catch { $isRuleTicket = $false }
 
+        if ($isRuleTicket -and $Local -and @(Get-ChangedPath).Count -eq 0) {
+            # The caller is the Claude step: hand the Ticket over and stop.
+            $bodyPath = Join-Path $ArtifactDirectory "ticket-$number.md"
+            Set-Content -LiteralPath $bodyPath -Value $next.body
+            Set-ActionOutput -Name 'ticket' -Value "$number"
+            Write-Host "Next: Ticket #$number $($next.title). Its body is in $bodyPath. Write the test (or the Untestable declaration), then run this script again to check, commit, push and close it."
+            $handedOver = $number
+            break
+        }
         if ($isRuleTicket) {
             $outcome = Invoke-RuleTicket -Ticket $next -Directory $directory.FullName
         }
@@ -397,6 +462,13 @@ while ($true) {
                 Write-Host "Closed #$number with $sha."
             }
         }
+        elseif ($Local) {
+            # Keep the caller's work so they can fix it and run again.
+            $record | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $directory.FullName 'checks.json')
+            $failed = $outcome.Checks | Where-Object { -not $_.Passed } | Select-Object -First 1
+            Write-Host "Ticket #$number failed the $($failed.Name) check. The tree is kept; fix it and run again, or pass -Skip $number to leave the Ticket open.`n`n$($failed.Detail)"
+            exit 1
+        }
         else {
             $failed = $outcome.Checks | Where-Object { -not $_.Passed } | Select-Object -First 1
             Write-Host "::warning title=Ticket #$number failed::The $($failed.Name) check failed. The tree is reset and the Ticket stays open."
@@ -431,6 +503,10 @@ $rows = @($results | ForEach-Object {
     })
 $table = if ($rows.Count -gt 0) { "| Ticket | Title | Result |`n|---|---|---|`n$($rows -join "`n")" } else { '_No Ticket was started._' }
 
+if ($null -ne $handedOver) {
+    exit 0
+}
+
 $open = @()
 if ($fromGitHub -and -not $DryRun) {
     $open = @(& $getTickets | Where-Object { $_.state -ieq 'open' } | ForEach-Object { [int]$_.number })
@@ -443,7 +519,8 @@ Write-ActionSummary "$heading`n`n$table$timeNote"
 
 if ($open.Count -gt 0) {
     $why = if ($stoppedForTime) { 'The run stopped taking new Tickets near the time limit.' } else { 'Some Tickets failed their checks or are blocked by one that did.' }
-    Write-Host "::error title=Tickets still open::$why Still open: $(($open | ForEach-Object { "#$_" }) -join ', '). Fix any failed Ticket by hand if needed (see its comment), then dispatch the Factory with resume_prd=$Prd to continue on $script:branch."
+    $resume = if ($Local) { 'then run this script again without -Skip' } else { "then dispatch the Factory with resume_prd=$Prd to continue on $script:branch" }
+    Write-Host "::error title=Tickets still open::$why Still open: $(($open | ForEach-Object { "#$_" }) -join ', '). Fix any failed Ticket by hand if needed (see its comment), $resume."
     exit 1
 }
 if ($DryRun -and ($results | Where-Object { -not $_.passed })) {

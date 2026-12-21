@@ -1,14 +1,15 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-    Reports a failed Factory run on its PRD or PR: comments with the failing job and step and a
-    link to the run, and assigns the repo owner.
+    Reports a failed Factory run: comments on its PRD or PR with the failing job and step and a
+    link to the run, or opens a tracking issue when there is neither, and assigns the repo owner.
 
 .DESCRIPTION
     -JobsPath is the saved response of `gh api repos/{owner}/{repo}/actions/runs/{run_id}/jobs`.
-    When the run failed before any PRD or PR existed (-Number empty), there is nothing to comment
-    on: the script writes the failure to the run summary and the red run is the notification.
-    GH_TOKEN must be FACTORY_TOKEN.
+    When the run failed before any PRD or PR existed (-Number empty: detect, the bump, the outdated
+    gate or build repair), the script opens an issue naming the failing step, with a link to the
+    run, so the failure still reaches a human. GH_TOKEN must be FACTORY_TOKEN. notify-failure
+    never runs on a dry run; -DryRun only writes the summary.
 #>
 [CmdletBinding()]
 param(
@@ -20,8 +21,11 @@ param(
     [Parameter(Mandatory)]
     [string] $Assignee,
 
-    # Extra paragraph from the failing job, e.g. await-publish's note that the tag already exists.
-    [string] $Note
+    # Extra paragraph from the failing job, e.g. await-publish's note that the tag already exists,
+    # or the freshness re-check's verdict.
+    [string] $Note,
+
+    [switch] $DryRun
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,15 +39,22 @@ if (-not [string]::IsNullOrWhiteSpace($Note)) {
 }
 Write-ActionSummary "## Factory failure`n`n$comment"
 
-if ([string]::IsNullOrWhiteSpace($Number)) {
-    Write-Host '::error::The Factory failed before it opened a PRD or PR, so there is nothing to comment on.'
-    exit 0
+$bodyPath = Join-Path ([System.IO.Path]::GetTempPath()) "factory-failure-$([guid]::NewGuid().ToString('N')).md"
+switch (Get-FailureNotificationAction -Number $Number -DryRun:$DryRun) {
+    'None' {
+        Write-Host 'Dry run: no comment or issue.'
+    }
+    'OpenIssue' {
+        $issue = New-FailureIssue -Job $jobs -RunUrl (Get-RunUrl) -Note $Note
+        Set-Content -LiteralPath $bodyPath -Value $issue.Body -NoNewline
+        $url = (Invoke-Native gh issue create --title $issue.Title --body-file $bodyPath --assignee $Assignee | Select-Object -Last 1).Trim()
+        Write-Host "::error::The Factory failed before it opened a PRD or PR; opened $url and assigned $Assignee."
+    }
+    'Comment' {
+        # `gh issue` commands accept PR numbers too, so this works for a PRD and for a PR.
+        Set-Content -LiteralPath $bodyPath -Value $comment -NoNewline
+        Invoke-Native gh issue comment $Number --body-file $bodyPath | Out-Null
+        Invoke-Native gh issue edit $Number --add-assignee $Assignee | Out-Null
+        Write-Host "Commented on #$Number and assigned $Assignee."
+    }
 }
-
-$commentPath = Join-Path ([System.IO.Path]::GetTempPath()) "factory-failure-$Number.md"
-Set-Content -LiteralPath $commentPath -Value $comment -NoNewline
-
-# `gh issue` commands accept PR numbers too, so this works for a PRD and for a PR.
-Invoke-Native gh issue comment $Number --body-file $commentPath | Out-Null
-Invoke-Native gh issue edit $Number --add-assignee $Assignee | Out-Null
-Write-Host "Commented on #$Number and assigned $Assignee."

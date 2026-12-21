@@ -50,10 +50,8 @@ function Get-WorkingTree {
 function Get-RepairDiff {
     param([string] $From, [string] $To)
 
-    # Invoke-Native would bind git's -c to its own -Command, so git runs directly here.
-    $diff = git -c core.quotePath=true diff --no-renames --no-color --no-ext-diff --no-textconv `
+    $diff = Invoke-Native git -c core.quotePath=true diff --no-renames --no-color --no-ext-diff --no-textconv `
         --unified=0 --src-prefix=a/ --dst-prefix=b/ $From $To
-    if ($LASTEXITCODE -ne 0) { throw "git diff $From $To failed with exit code $LASTEXITCODE." }
     @($diff) -join "`n"
 }
 
@@ -61,7 +59,5 @@ function Get-RepairDiff {
 function Get-RepairPath {
     param([string] $From, [string] $To)
 
-    $paths = git -c core.quotePath=true diff --no-renames --name-only $From $To
-    if ($LASTEXITCODE -ne 0) { throw "git diff --name-only $From $To failed with exit code $LASTEXITCODE." }
-    @($paths)
+    @(Invoke-Native git -c core.quotePath=true diff --no-renames --name-only $From $To)
 }

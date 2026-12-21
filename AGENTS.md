@@ -241,6 +241,28 @@ write token; scripts make every check and every GitHub write
 (`docs/adr/0001-factory-agentic-boundary.md`). The `/update-nuget-packages` skill runs the same
 scripts interactively; their `-Local` switch uses your own `gh` login and git credentials.
 
+Isolation rules for Factory changes:
+- Claude, and every build or test of code Claude wrote, runs as the sandbox user
+  (`Initialize-FactorySandbox.ps1`, `Invoke-FactorySandbox`/`Invoke-FactoryClaude` in
+  `Sandbox.ps1`). Never run repo code as the runner user in a job that later holds
+  `FACTORY_TOKEN`; split the job instead (see `release-check` and `release`).
+- Scripts that commit or push call `Enable-FactoryGitIsolation` (no hooks, no global or system
+  git config) unless `-Local`.
+- Call native commands through `Invoke-Native`. Quote the end-of-options marker (`'--'`):
+  PowerShell drops a bare `--` before any function sees it.
+
+Failures: `notify-failure` comments on the PRD (Analyzer bump) or PR (Lightweight bump) and
+assigns the repo owner. A failure before either exists opens a tracking issue instead.
+
+Recovering from a freshness failure ("A newer analyzer adds rules"): a newer Bundled analyzer
+version with new rules came out during the run, and `open-pr` failed before pushing.
+Re-dispatching with `resume_prd` alone fails the same way. Instead:
+1. Check out the PRD's branch and run `/update-nuget-packages`. It resumes the PRD.
+2. At the freshness checkpoint (skill step 5.1), choose **Extend**: keep the newer version, add
+   a Ticket for each new rule, record the rules and version in the PRD's `factory-state`
+   comment, then commit and push the bump.
+3. Finish the Tickets locally, or dispatch with `resume_prd: <PRD>` to let the Factory do them.
+
 ## Agent skills
 
 ### Issue tracker

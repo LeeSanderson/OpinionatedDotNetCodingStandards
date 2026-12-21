@@ -18,8 +18,9 @@ prompt injection in fetched web content can't push, merge or publish.
   environment. Its steps can't be checked or resumed separately. It also spends a lot of tokens on
   work a script does reliably.
 - **Let Claude change Severity to get a build green.** This was rejected. A Severity change is a
-  deliberate human decision. Build repair may change only code under `src/`, `tests/` and
-  `scripts/`, and never `pkgsrc/`, editorconfigs or inline suppressions.
+  deliberate human decision. Build repair may change only C# code (`*.cs`) under `src/`,
+  `tests/` and `scripts/`, and never `pkgsrc/`, editorconfigs, MSBuild files or inline
+  suppressions.
 
 ## Consequences
 
