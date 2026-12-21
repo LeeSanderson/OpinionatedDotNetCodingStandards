@@ -275,8 +275,8 @@ jobs:
   # open Ticket with no open blockers goes to `claude -p` with the implement-ticket prompt; the
   # script then checks the diff allow-list, exactly one Rule doc, the build and the filtered test,
   # and commits, pushes and closes the Ticket, or resets the tree and comments on it. The
-  # `Update rule reference` Ticket is done by script alone. It stops taking new Tickets after about
-  # 5 hours and fails while any Ticket is open; resume_prd continues from the next open Ticket.
+  # `Update rule reference` Ticket is done by script alone. It stops taking new Tickets after 4
+  # hours and fails while any Ticket is open; resume_prd continues from the next open Ticket.
   #
   # ADR 0001: this step holds FACTORY_TOKEN and CLAUDE_CODE_OAUTH_TOKEN, so Claude, and the build
   # and tests of the code it writes, run as a separate sandbox user (Initialize-FactorySandbox.ps1)
@@ -294,7 +294,8 @@ jobs:
       (inputs.resume_prd != '' || needs.prepare.outputs.prd_number != '' ||
       (inputs.dry_run == true && needs.prepare.result == 'success' && needs.prepare.outputs.ticket_count != '0'))
     runs-on: ubuntu-latest
-    # The loop stops taking Tickets at 290 minutes; one Ticket may then take up to 50 more.
+    # The loop stops taking Tickets at 240 minutes; one Ticket may then take up to 100 more
+    # (50 Claude + 20 build + 30 test), which leaves about 15 for setup and the upload.
     timeout-minutes: 355
     permissions:
       contents: read
@@ -339,7 +340,7 @@ jobs:
         run: |
           $common = @{
             ArtifactDirectory = "$env:RUNNER_TEMP/factory-implement"
-            StopAfterMinutes  = 290
+            StopAfterMinutes  = 240
             DryRun            = $env:DRY_RUN -eq 'true'
           }
           if ($env:PRD_NUMBER) {
