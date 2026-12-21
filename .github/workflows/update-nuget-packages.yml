@@ -50,6 +50,8 @@ env:
   DOTNET_NOLOGO: true
   # A schedule run has no inputs, so this is 'false' unless a dispatch asked for a dry run.
   DRY_RUN: ${{ inputs.dry_run == true }}
+  # Claude model for Ticket runs and build repair (ADR 0001).
+  FACTORY_MODEL_TICKET: claude-opus-5-5
 
 jobs:
   detect:
@@ -165,14 +167,64 @@ jobs:
         continue-on-error: true
         run: dotnet build Opinionated.DotNet.CodingStandards.slnx --configuration Release | Tee-Object -FilePath "$env:RUNNER_TEMP/factory-prepare/build.log"
 
-      # Build repair hook (#66): when the build fails, Claude repairs the repo's own code (src/,
-      # tests/, scripts/ only), the diff allow-list is checked and the build runs again. Until
-      # then a failed build fails the job, before any GitHub write.
-      - name: Stop on a failed build
+      # Build repair (#66), only when the build failed. A new Rule probably fires on the repo's own
+      # code (Dogfooding): Claude fixes the code, the script checks Claude's diff against the
+      # allow-list (src/, tests/, scripts/ only; no Payload, editorconfig, MSBuild file, Severity
+      # or inline suppression), the build runs again from clean, and a green repair is committed
+      # on its own with a Claude co-author line before the setup commit. A broken allow-list or a
+      # red rebuild fails the job before any GitHub write; notify-failure reports it. A fix that
+      # needs a Severity change is a human decision.
+      - name: Install Claude Code
+        if: steps.build.outcome == 'failure'
+        env:
+          DISABLE_AUTOUPDATER: 1
+        run: |
+          npm install --global @anthropic-ai/claude-code@2.1.352
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          claude --version
+
+      # The only secret this step gets is CLAUDE_CODE_OAUTH_TOKEN (ADR 0001); checkout persisted
+      # no credential. The script saves the checker scripts outside the checkout before Claude runs.
+      - name: Repair the build with Claude
+        if: steps.build.outcome == 'failure'
+        timeout-minutes: 40
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          DISABLE_AUTOUPDATER: 1
+          # A Release build of the solution can take longer than Claude's default 2-minute Bash limit.
+          BASH_DEFAULT_TIMEOUT_MS: 900000
+          BASH_MAX_TIMEOUT_MS: 900000
+        run: >
+          ./scripts/Factory/Invoke-ClaudeBuildRepair.ps1
+          -BuildLogPath "$env:RUNNER_TEMP/factory-prepare/build.log"
+          -OutputDirectory "$env:RUNNER_TEMP/factory-prepare"
+          -StateDirectory "$env:RUNNER_TEMP/factory-repair"
+          -Model $env:FACTORY_MODEL_TICKET
+
+      # Runs the copy saved before Claude ran, not the checkout Claude edited.
+      - name: Check the repair against the allow-list
+        if: steps.build.outcome == 'failure'
+        run: >
+          & "$env:RUNNER_TEMP/factory-repair/Factory/Confirm-BuildRepair.ps1"
+          -StateDirectory "$env:RUNNER_TEMP/factory-repair"
+          -OutputDirectory "$env:RUNNER_TEMP/factory-prepare"
+
+      - name: Rebuild after the repair
         if: steps.build.outcome == 'failure'
         run: |
-          Write-Host "::error title=Build failed::The solution does not build after the bump. A new Rule probably fires on the repo's own code; fix the code (never the Severity) by hand. See build.log in the factory-prepare artifact."
-          exit 1
+          dotnet build Opinionated.DotNet.CodingStandards.slnx --configuration Release | Tee-Object -FilePath "$env:RUNNER_TEMP/factory-prepare/build-after-repair.log"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error title=Build still fails after the repair::Claude's repair passed the allow-list but the build is still red. The fix may need a Severity change, which is a human decision. See build-after-repair.log and repair.diff in the factory-prepare artifact."
+            exit 1
+          }
+
+      - name: Commit the repair
+        if: steps.build.outcome == 'failure'
+        run: >
+          & "$env:RUNNER_TEMP/factory-repair/Factory/Confirm-BuildRepair.ps1"
+          -StateDirectory "$env:RUNNER_TEMP/factory-repair"
+          -OutputDirectory "$env:RUNNER_TEMP/factory-prepare"
+          -Commit
 
       - name: Create the PRD and Tickets, then push the setup commit
         id: publish
