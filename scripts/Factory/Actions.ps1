@@ -1,7 +1,7 @@
 #Requires -Version 7
 # Helpers shared by the Factory's orchestration scripts: GitHub Actions outputs and summaries,
 # native commands that fail loudly, and pushing with FACTORY_TOKEN. Dot-source this file. The pure
-# logic lives in Factory.psm1; nothing here is unit tested.
+# logic lives in Factory.psm1; tests/Actions.Tests.ps1 covers the credential and commit helpers.
 
 Set-StrictMode -Version Latest
 
@@ -50,8 +50,18 @@ function Invoke-Native {
 # Runs a script block with git authenticated as FACTORY_TOKEN for github.com. The credential lives
 # only in this process's environment (GIT_CONFIG_*), so it is never written to .git/config and
 # checkout's persist-credentials: false still holds for every later step.
+# -Local (a maintainer running /update-nuget-packages) runs the block with the caller's own git
+# credentials instead, and adds none.
 function Invoke-WithFactoryGitCredential {
-    param([Parameter(Mandatory)] [scriptblock] $ScriptBlock)
+    param(
+        [Parameter(Mandatory)] [scriptblock] $ScriptBlock,
+        [switch] $Local
+    )
+
+    if ($Local) {
+        & $ScriptBlock
+        return
+    }
 
     if ([string]::IsNullOrWhiteSpace($env:FACTORY_TOKEN)) {
         throw 'FACTORY_TOKEN is not set. Every Factory write to GitHub uses it, so the CI and Release workflows trigger.'
@@ -78,6 +88,24 @@ function Invoke-WithFactoryGitCredential {
         foreach ($name in $saved.Keys) {
             [Environment]::SetEnvironmentVariable($name, $saved[$name])
         }
+    }
+}
+
+# Commits the staged changes with the message in -MessagePath, as -AuthorName/-AuthorEmail, or with
+# -Local as the git user who runs it. Calls git directly: through Invoke-Native, git's `-c` would
+# bind to its -Command parameter.
+function Invoke-FactoryCommit {
+    param(
+        [Parameter(Mandatory)] [string] $MessagePath,
+        [Parameter(Mandatory)] [string] $AuthorName,
+        [Parameter(Mandatory)] [string] $AuthorEmail,
+        [switch] $Local
+    )
+
+    $identity = if ($Local) { @() } else { @('-c', "user.name=$AuthorName", '-c', "user.email=$AuthorEmail") }
+    $output = & git @identity commit --file $MessagePath 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "'git commit' failed with exit code ${LASTEXITCODE}: $($output -join ' ')"
     }
 }
 
