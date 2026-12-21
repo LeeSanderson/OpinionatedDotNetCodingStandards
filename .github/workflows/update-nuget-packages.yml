@@ -7,7 +7,7 @@
 #
 #   Lightweight bump: detect -> open-pr -> await-merge
 #   Analyzer bump:    detect -> prepare -> implement -> open-pr -> await-merge -> release -> await-publish
-#                     (implement, release and await-publish are added by later tickets)
+#   Resumed (resume_prd): implement -> open-pr -> await-merge -> release -> await-publish
 #
 # Credentials: checkout never persists a credential. GITHUB_TOKEN gets read-only permissions per job.
 # Every write to GitHub (push, PR, merge, comment) uses FACTORY_TOKEN, because events caused by
@@ -34,6 +34,11 @@ on:
         type: string
         required: false
         default: ""
+      resume_prd:
+        description: "PRD number: continue an unfinished Analyzer bump on its branch from the next open Ticket (skips detect and prepare)."
+        type: string
+        required: false
+        default: ""
 
 # One Factory run at a time; queue rather than cancel, since a cancelled run can leave a branch or
 # PR half made.
@@ -51,10 +56,14 @@ env:
   DRY_RUN: ${{ inputs.dry_run == true }}
   # Claude model for Ticket runs and build repair (ADR 0001).
   FACTORY_MODEL_TICKET: claude-opus-5-5
+  # The pinned Claude Code CLI for every Claude step; never 'latest'.
+  CLAUDE_CODE_VERSION: 2.1.352
 
 jobs:
   detect:
     name: detect
+    # resume_prd continues an existing PRD, so there is nothing to detect or prepare.
+    if: inputs.resume_prd == ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -178,7 +187,7 @@ jobs:
         env:
           DISABLE_AUTOUPDATER: 1
         run: |
-          npm install --global @anthropic-ai/claude-code@2.1.352
+          npm install --global "@anthropic-ai/claude-code@$env:CLAUDE_CODE_VERSION"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           claude --version
 
@@ -254,6 +263,93 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Works through the PRD's open Tickets one at a time in this checkout (#63): the lowest-numbered
+  # open Ticket with no open blockers goes to `claude -p` with the implement-ticket prompt; the
+  # script then checks the diff allow-list, exactly one Rule doc, the build and the filtered test,
+  # and commits, pushes and closes the Ticket, or resets the tree and comments on it. The
+  # `Update rule reference` Ticket is done by script alone. It stops taking new Tickets after about
+  # 5 hours and fails while any Ticket is open; resume_prd continues from the next open Ticket.
+  #
+  # ADR 0001: this step holds FACTORY_TOKEN and CLAUDE_CODE_OAUTH_TOKEN, so Claude, and the build
+  # and tests of the code it writes, run as a separate sandbox user (Initialize-FactorySandbox.ps1)
+  # whose environment holds only CLAUDE_CODE_OAUTH_TOKEN, and which can't read this step's
+  # processes or write .git. No git credential is ever persisted.
+  #
+  # A dry run implements one Ticket, makes no GitHub writes, and uploads the diff and check
+  # results. For a new Analyzer bump (no PRD), the Tickets and setup diff come from prepare's
+  # dry-run artifact; with resume_prd they are read from the PRD.
+  implement:
+    name: implement
+    needs: [detect, prepare]
+    if: >-
+      always() && !cancelled() && !failure() &&
+      (inputs.resume_prd != '' || needs.prepare.outputs.prd_number != '' ||
+      (inputs.dry_run == true && needs.prepare.result == 'success' && needs.prepare.outputs.ticket_count != '0'))
+    runs-on: ubuntu-latest
+    # The loop stops taking Tickets at 290 minutes; one Ticket may then take up to 50 more.
+    timeout-minutes: 355
+    permissions:
+      contents: read
+      issues: read
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PRD_NUMBER: ${{ needs.prepare.outputs.prd_number || inputs.resume_prd }}
+    outputs:
+      prd_number: ${{ steps.implement.outputs.prd_number }}
+      branch: ${{ steps.implement.outputs.branch }}
+      open_tickets: ${{ steps.implement.outputs.open_tickets }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET SDK (honours global.json)
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Download prepare's dry-run files
+        if: env.PRD_NUMBER == ''
+        uses: actions/download-artifact@v7
+        with:
+          name: factory-dry-run-prepare
+          path: ${{ runner.temp }}/factory-prepare-dry-run
+
+      - name: Set up the sandbox user and Claude Code
+        run: ./scripts/Factory/Initialize-FactorySandbox.ps1 -ClaudeCodeVersion $env:CLAUDE_CODE_VERSION
+
+      - name: Implement the Tickets
+        id: implement
+        env:
+          FACTORY_TOKEN: ${{ env.DRY_RUN != 'true' && secrets.FACTORY_TOKEN || '' }}
+          GH_TOKEN: ${{ env.DRY_RUN == 'true' && github.token || '' }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          DRY_RUN_FILES: ${{ runner.temp }}/factory-prepare-dry-run
+        run: |
+          $common = @{
+            ArtifactDirectory = "$env:RUNNER_TEMP/factory-implement"
+            StopAfterMinutes  = 290
+            DryRun            = $env:DRY_RUN -eq 'true'
+          }
+          if ($env:PRD_NUMBER) {
+            ./scripts/Factory/Invoke-FactoryImplement.ps1 -Prd $env:PRD_NUMBER @common
+          }
+          else {
+            ./scripts/Factory/Invoke-FactoryImplement.ps1 -TicketDirectory $env:DRY_RUN_FILES -SetupDiffPath "$env:DRY_RUN_FILES/changes.diff" @common
+          }
+
+      - name: Upload implement files
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: factory-implement
+          path: ${{ runner.temp }}/factory-implement
+          if-no-files-found: ignore
+          retention-days: 30
+
   # Lightweight bump: bump each single version reference and open the PR from a new branch.
   # Analyzer bump: on the branch prepare pushed (and implement extended), re-run the outdated gate
   # and fold in whatever was published during the run (a newer analyzer version that adds rules
@@ -266,10 +362,10 @@ jobs:
   # Analyzer bump needs its PRD, so an Analyzer dry run (which creates none) ends after prepare.
   open-pr:
     name: open-pr
-    needs: [detect, prepare]
+    needs: [detect, prepare, implement]
     if: >-
       always() && !cancelled() && !failure() &&
-      (needs.detect.outputs.path == 'lightweight' ||
+      (needs.detect.outputs.path == 'lightweight' || inputs.resume_prd != '' ||
       (needs.detect.outputs.path == 'analyzer' && needs.prepare.outputs.prd_number != ''))
     runs-on: ubuntu-latest
     # The Analyzer re-check restores, may regenerate the editorconfigs and runs the gate twice.
@@ -281,13 +377,14 @@ jobs:
       run:
         shell: pwsh
     env:
-      FACTORY_PATH: ${{ needs.detect.outputs.path }}
-      PRD_NUMBER: ${{ needs.prepare.outputs.prd_number }}
+      # A resumed run (resume_prd) is always an Analyzer bump; detect did not run.
+      FACTORY_PATH: ${{ inputs.resume_prd != '' && 'analyzer' || needs.detect.outputs.path }}
+      PRD_NUMBER: ${{ needs.prepare.outputs.prd_number || inputs.resume_prd }}
       FORCE_PACKAGE: ${{ inputs.force_package }}
     outputs:
       pr_number: ${{ steps.publish.outputs.pr_number }}
       # For the release jobs (#65): the PRD and the patch version the changelog was written for.
-      prd_number: ${{ needs.prepare.outputs.prd_number }}
+      prd_number: ${{ needs.prepare.outputs.prd_number || inputs.resume_prd }}
       version: ${{ steps.changelog.outputs.version }}
     steps:
       # An Analyzer bump continues the branch prepare pushed; its full history and tags give the
@@ -296,7 +393,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-          ref: ${{ needs.prepare.outputs.branch }}
+          ref: ${{ needs.implement.outputs.branch || needs.prepare.outputs.branch }}
           fetch-depth: 0
 
       - name: Bump versions
@@ -506,7 +603,7 @@ jobs:
 
   notify-failure:
     name: notify-failure
-    needs: [detect, prepare, open-pr, await-merge, release, await-publish]
+    needs: [detect, prepare, implement, open-pr, await-merge, release, await-publish]
     if: failure() && inputs.dry_run != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -534,7 +631,7 @@ jobs:
       - name: Comment and assign the owner
         env:
           GH_TOKEN: ${{ secrets.FACTORY_TOKEN }}
-          NUMBER: ${{ needs.prepare.outputs.prd_number || needs.open-pr.outputs.pr_number }}
+          NUMBER: ${{ needs.implement.outputs.prd_number || needs.prepare.outputs.prd_number || inputs.resume_prd || needs.open-pr.outputs.pr_number }}
           OWNER: ${{ github.repository_owner }}
           NOTE: ${{ needs.await-publish.outputs.failure_note }}
         run: ./scripts/Factory/Send-FactoryFailure.ps1 -Number "$env:NUMBER" -JobsPath "$env:RUNNER_TEMP/jobs.json" -Assignee $env:OWNER -Note "$env:NOTE"
