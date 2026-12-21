@@ -511,4 +511,1022 @@ function New-FailureComment {
     ) -join "`n"
 }
 
-Export-ModuleMember -Function Get-NextVersionTag, Read-OutdatedReport, Get-BundledAnalyzerId, Select-BumpPath, ConvertFrom-ForcePackage, Find-VersionReference, Update-VersionReference, Find-OpenFactoryWork, New-LightweightChange, Get-MergeAction, New-FailureComment
+function Read-EditorConfigUpdate {
+    <#
+    .SYNOPSIS
+    Parses the console output of scripts/UpdateAnalyzerEditorConfigs.cs.
+
+    .DESCRIPTION
+    The script prints one block per editorconfig: the file name, then `Added:` and `Stale:` lines
+    listing rule IDs (or `(none)`). Returns one object per block with EditorConfig, Package (the
+    file name without `Analyzer.` / `.editorconfig`, and StyleCop's `.Unstable` suffix), Added and
+    Stale. Throws when the output has no block, or a block lacks either line, so a crashed
+    generator is never read as "no new rules".
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject[]])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string] $Text
+    )
+
+    $blocks = [System.Collections.Generic.List[object]]::new()
+    $current = $null
+    foreach ($line in ($Text -split '\r?\n')) {
+        if ($line -match '^(?<file>Analyzer\.\S+\.editorconfig):$') {
+            $file = $Matches['file']
+            $package = $file -replace '^Analyzer\.', '' -replace '\.editorconfig$', '' -replace '\.Unstable$', ''
+            $current = [ordered]@{ EditorConfig = $file; Package = $package; Added = $null; Stale = $null }
+            $blocks.Add($current)
+        }
+        elseif ($null -ne $current -and $line -match '^\s+(?<kind>Added|Stale): (?<ids>.+)$') {
+            $ids = $Matches['ids'].Trim()
+            # Assigned directly: an `if` expression would unroll the empty array into $null.
+            $list = [string[]]@()
+            if ($ids -ne '(none)') { $list = [string[]]($ids -split ',\s*') }
+            $current[$Matches['kind']] = $list
+        }
+    }
+
+    if ($blocks.Count -eq 0) {
+        throw "The editorconfig generator output has no editorconfig blocks; it probably failed. Output:`n$Text"
+    }
+
+    foreach ($block in $blocks) {
+        if ($null -eq $block.Added -or $null -eq $block.Stale) {
+            throw "The generator output for '$($block.EditorConfig)' has no Added: or Stale: line."
+        }
+        [pscustomobject]$block
+    }
+}
+
+function Get-NewlyStaleRule {
+    <#
+    .SYNOPSIS
+    Returns the rules that became stale with this bump.
+
+    .DESCRIPTION
+    The generator reports every stale block still in a file on every run, so a rule is newly stale
+    only when it is Stale after the bump and was not Stale before it. Takes two results of
+    Read-EditorConfigUpdate and returns Id, Package and EditorConfig, in the order of -After.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject[]])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Before,
+
+        [Parameter(Mandatory)]
+        [object[]] $After
+    )
+
+    $previous = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($block in $Before) {
+        foreach ($id in @($block.Stale)) { [void]$previous.Add($id) }
+    }
+
+    foreach ($block in $After) {
+        foreach ($id in @($block.Stale)) {
+            if (-not $previous.Contains($id)) {
+                [pscustomobject]@{ Id = $id; Package = $block.Package; EditorConfig = $block.EditorConfig }
+            }
+        }
+    }
+}
+
+function Read-EditorConfigRule {
+    <#
+    .SYNOPSIS
+    Reads the rule blocks of a generated analyzer editorconfig.
+
+    .DESCRIPTION
+    Each rule is a `dotnet_diagnostic.<Id>.severity = <value>` line under a contiguous block of
+    comment lines written by the generator: `# <Id>: <Title>`, an optional `# Help link: <url>`
+    and `# Enabled: <bool>, Severity: <upstream default>`. Header comments above the first block
+    are separated by a blank line, so they are never read as part of a rule. Returns Id, Title,
+    HelpLink (empty when absent), Enabled, DefaultSeverity and Severity (the curated value).
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject[]])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Path
+    )
+
+    $lines = (Get-Content -LiteralPath $Path -Raw) -split '\r?\n'
+    for ($index = 0; $index -lt $lines.Count; $index++) {
+        if ($lines[$index] -notmatch '^dotnet_diagnostic\.(?<id>.+?)\.severity\s*=\s*(?<severity>\S+)\s*$') {
+            continue
+        }
+
+        $rule = [ordered]@{
+            Id              = $Matches['id']
+            Title           = ''
+            HelpLink        = ''
+            Enabled         = $true
+            DefaultSeverity = ''
+            Severity        = $Matches['severity']
+        }
+        for ($above = $index - 1; $above -ge 0 -and $lines[$above].StartsWith('#'); $above--) {
+            $comment = $lines[$above]
+            if ($comment -match '^# Help link: (?<url>\S+)\s*$') {
+                $rule.HelpLink = $Matches['url']
+            }
+            elseif ($comment -match '^# Enabled: (?<enabled>\w+), Severity: (?<severity>\w+)\s*$') {
+                $rule.Enabled = $Matches['enabled'] -eq 'True'
+                $rule.DefaultSeverity = $Matches['severity']
+            }
+            elseif ($comment.StartsWith("# $($rule.Id): ", [System.StringComparison]::Ordinal)) {
+                $rule.Title = $comment.Substring("# $($rule.Id): ".Length).TrimEnd()
+            }
+        }
+
+        [pscustomobject]$rule
+    }
+}
+
+# Help links the repo's Rule docs use, by rule ID prefix. {id} is the rule ID as written, {lower}
+# lower-cased, {digits} its number. Sonar's editorconfig carries no help links, and StyleCop's
+# points at a site the repo's Rule docs don't use, so both are always computed.
+$script:HelpLinkPattern = @{
+    CA  = 'https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/{lower}'
+    IDE = 'https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/{lower}'
+    MA  = 'https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/{id}.md'
+    NOC = 'https://github.com/LeeSanderson/NoComments.Analyzers/blob/main/docs/rules/{id}.md'
+    RS  = 'https://github.com/dotnet/roslyn/blob/main/src/RoslynAnalyzers/Microsoft.CodeAnalysis.BannedApiAnalyzers/BannedApiAnalyzers.Help.md'
+    S   = 'https://rules.sonarsource.com/csharp/RSPEC-{digits}/'
+    SA  = 'https://github.com/DotNetAnalyzers/StyleCopAnalyzers/blob/master/documentation/{id}.md'
+    SX  = 'https://github.com/DotNetAnalyzers/StyleCopAnalyzers/blob/master/documentation/{id}.md'
+}
+$script:AlwaysComputedHelpLink = @('S', 'SA', 'SX')
+
+function Get-RuleIdPrefix {
+    param([string] $RuleId)
+
+    if ($RuleId -notmatch '^(?<prefix>[A-Za-z]+)(?<digits>\d+)$') {
+        throw "'$RuleId' is not a rule ID (letters followed by digits)."
+    }
+    [pscustomobject]@{ Prefix = $Matches['prefix'].ToUpperInvariant(); Digits = $Matches['digits'] }
+}
+
+function Get-RuleHelpLink {
+    <#
+    .SYNOPSIS
+    Returns the HelpLink a Rule doc for this rule should carry.
+
+    .DESCRIPTION
+    Uses the editorconfig's `# Help link:` when there is one, except for Sonar (S) and StyleCop
+    (SA, SX) rules, whose links are always computed in the form the repo's Rule docs use. Without
+    an editorconfig link the per-prefix pattern is used. Returns nothing for an unknown prefix.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $RuleId,
+
+        [string] $EditorConfigHelpLink
+    )
+
+    $parts = Get-RuleIdPrefix -RuleId $RuleId
+    if ($EditorConfigHelpLink -and $script:AlwaysComputedHelpLink -notcontains $parts.Prefix) {
+        return $EditorConfigHelpLink
+    }
+
+    $pattern = $script:HelpLinkPattern[$parts.Prefix]
+    if (-not $pattern) {
+        return
+    }
+    $pattern.Replace('{id}', $RuleId).Replace('{lower}', $RuleId.ToLowerInvariant()).Replace('{digits}', [string][int64]$parts.Digits)
+}
+
+function ConvertTo-TestMethodName {
+    <#
+    .SYNOPSIS
+    Suggests a test method name for a rule from its title.
+
+    .DESCRIPTION
+    Splits the title on anything that is not a letter or digit, capitalises the first letter of
+    each word and joins them ("Do not use string.Empty" -> DoNotUseStringEmpty). The Ticket check
+    runs `--filter-method "*<name>*"`, so when an existing method name (-ExistingName) already
+    contains the suggestion, the rule ID is appended to keep the filter to this one test.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string] $Title,
+
+        [Parameter(Mandatory)]
+        [string] $RuleId,
+
+        [AllowEmptyCollection()]
+        [string[]] $ExistingName = @()
+    )
+
+    $words = @($Title -split '[^\p{L}\p{Nd}]+' | Where-Object { $_ })
+    $name = -join ($words | ForEach-Object { $_.Substring(0, 1).ToUpperInvariant() + $_.Substring(1) })
+
+    if (-not $name) {
+        $name = "Report$RuleId"
+    }
+    elseif ([char]::IsDigit($name[0])) {
+        $name = "${RuleId}_$name"
+    }
+
+    $clash = @($ExistingName | Where-Object { $_.IndexOf($name, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    if ($clash.Count -gt 0) {
+        $name += $RuleId
+    }
+    $name
+}
+
+function Find-RuleDoc {
+    <#
+    .SYNOPSIS
+    Finds every [RuleDoc] attribute in the test sources under a root.
+
+    .DESCRIPTION
+    Matches `RuleDoc("<id>"` in *.cs files, skipping build output (bin, obj), so a rule ID that
+    only appears in an assertion such as HasError("<id>") is never counted. Returns RuleId, Path
+    (relative to Root, with forward slashes) and MethodName: the test method the attribute sits
+    on, or empty for a class-level (untestable) Rule doc.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject[]])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Root
+    )
+
+    $rootPath = (Resolve-Path -LiteralPath $Root).ProviderPath
+    $files = Get-ChildItem -LiteralPath $rootPath -Recurse -File -Filter '*.cs' |
+        Where-Object {
+            $segments = [System.IO.Path]::GetRelativePath($rootPath, $_.FullName) -split '[\\/]'
+            -not ($segments | Where-Object { $script:ExcludedFolders -contains $_ })
+        } |
+        Sort-Object -Property FullName
+
+    $declaration = [regex]'(?m)^\s*public\s+(?:static\s+)?(?:(?<class>class)|async\s+Task|void)\s+(?<name>\w+)'
+    foreach ($file in $files) {
+        $text = [System.IO.File]::ReadAllText($file.FullName)
+        $relative = [System.IO.Path]::GetRelativePath($rootPath, $file.FullName) -replace '\\', '/'
+        foreach ($match in [regex]::Matches($text, 'RuleDoc\(\s*"(?<id>[^"]+)"')) {
+            $owner = $declaration.Match($text, $match.Index)
+            $method = if ($owner.Success -and -not $owner.Groups['class'].Success) { $owner.Groups['name'].Value } else { '' }
+            [pscustomobject]@{
+                RuleId     = $match.Groups['id'].Value
+                Path       = $relative
+                MethodName = $method
+            }
+        }
+    }
+}
+
+# Where each rule family's tests live, relative to the test project. Folder families split into
+# more <Base><Group>Should.cs files in the folder; top-level families split next to their file.
+$script:TestFamily = @{
+    CA  = @{ Folder = 'CodeAnalysisRules'; Base = 'CodeAnalysisRules' }
+    S   = @{ Folder = 'SonarAnalyzerRules'; Base = 'SonarAnalyzerRules' }
+    MA  = @{ Folder = 'MeziantouAnalyzers'; Base = 'MeziantouAnalyzers' }
+    IDE = @{ Folder = 'CodingStandards'; Base = 'CodingStandards' }
+    SA  = @{ Folder = ''; Base = 'StyleCopAnalyzers' }
+    SX  = @{ Folder = ''; Base = 'StyleCopAnalyzers' }
+    NOC = @{ Folder = ''; Base = 'NoCommentsAnalyzers' }
+    RS  = @{ Folder = ''; Base = 'BannedApiAnalyzers' }
+}
+$script:TestFileLineLimit = 1000
+$script:LinesPerTest = 40
+$script:NewTestFileLines = 15
+$script:TestNamespace = 'Opinionated.DotNet.CodingStandards.Tests'
+
+function Get-RuleTestFile {
+    <#
+    .SYNOPSIS
+    Picks the test file each rule's Positive test should go in.
+
+    .DESCRIPTION
+    Each rule ID prefix has a family of <Base>*Should.cs files (CA, S, MA and IDE in their own
+    folders; SA/SX, NOC and RS at the top level). A test is put in the family file with the fewest
+    lines that still stays under 1000 lines after adding about 40. Rules are assigned in order and
+    each one counts against its file, so a large bump spreads out. When no file has room, a new
+    split file <Base>New[N]Should.cs is chosen (IsNew), which later rules can also use.
+    Returns RuleId, Path (relative to Root, forward slashes), IsNew, ClassName and Namespace.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject[]])]
+    param(
+        [Parameter(Mandatory)]
+        [string[]] $RuleId,
+
+        [Parameter(Mandatory)]
+        [string] $Root
+    )
+
+    $rootPath = (Resolve-Path -LiteralPath $Root).ProviderPath
+    $projected = @{}
+    $created = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
+    foreach ($id in $RuleId) {
+        $prefix = (Get-RuleIdPrefix -RuleId $id).Prefix
+        $family = $script:TestFamily[$prefix]
+        if (-not $family) {
+            throw "No test file family is known for rule $id (prefix '$prefix'). Add one to `$script:TestFamily in Factory.psm1."
+        }
+
+        $folder = if ($family.Folder) { Join-Path $rootPath $family.Folder } else { $rootPath }
+        $pattern = '^' + [regex]::Escape($family.Base) + '\w*Should\.cs$'
+        $existing = @(if (Test-Path -LiteralPath $folder) {
+                Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.Name -match $pattern } | ForEach-Object { $_.Name }
+            })
+        $names = @($existing) + @($created | Where-Object { (Split-Path $_ -Parent) -eq $family.Folder } | ForEach-Object { Split-Path $_ -Leaf })
+
+        $candidates = foreach ($name in ($names | Sort-Object -Unique)) {
+            $relative = if ($family.Folder) { "$($family.Folder)/$name" } else { $name }
+            if (-not $projected.ContainsKey($relative)) {
+                $projected[$relative] = @([System.IO.File]::ReadAllLines((Join-Path $folder $name))).Count
+            }
+            if ($projected[$relative] + $script:LinesPerTest -lt $script:TestFileLineLimit) {
+                [pscustomobject]@{ Path = $relative; Name = $name; Lines = $projected[$relative] }
+            }
+        }
+        $chosen = @($candidates | Sort-Object -Property Lines, Name) | Select-Object -First 1
+
+        if (-not $chosen) {
+            $suffix = 1
+            do {
+                $name = "$($family.Base)New$(if ($suffix -gt 1) { $suffix })Should.cs"
+                $suffix++
+            } while ($names -contains $name)
+            $relative = if ($family.Folder) { "$($family.Folder)/$name" } else { $name }
+            [void]$created.Add($relative)
+            $projected[$relative] = $script:NewTestFileLines
+            $chosen = [pscustomobject]@{ Path = $relative; Name = $name; Lines = $script:NewTestFileLines }
+        }
+
+        $projected[$chosen.Path] += $script:LinesPerTest
+        [pscustomobject]@{
+            RuleId    = $id
+            Path      = $chosen.Path
+            IsNew     = $created.Contains($chosen.Path)
+            ClassName = [System.IO.Path]::GetFileNameWithoutExtension($chosen.Name)
+            Namespace = if ($family.Folder) { "$script:TestNamespace.$($family.Folder)" } else { $script:TestNamespace }
+        }
+    }
+}
+
+function Get-AddedRulePlan {
+    <#
+    .SYNOPSIS
+    Works out everything the PRD and the per-rule Tickets need for each Added rule.
+
+    .DESCRIPTION
+    Takes the parsed generator output (Read-EditorConfigUpdate) and, for each Added rule in order,
+    reads its title, help link and curated severity from the regenerated editorconfig. A rule that
+    already has a Rule doc in the test project gets HasRuleDoc and no Ticket fields. Every other
+    rule gets a TargetFile (repo-relative), IsNewFile, ClassName, Namespace and a MethodName that
+    no existing Rule-doc'd test method contains. Throws when an Added rule has no editorconfig block.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject[]])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Update,
+
+        [Parameter(Mandatory)]
+        [string] $Root,
+
+        [string] $AnalyzerDirectory = 'packages/Opinionated.DotNet.CodingStandards/pkgsrc/config/analyzers',
+
+        [string] $TestProject = 'tests/Opinionated.DotNet.CodingStandards.Tests'
+    )
+
+    $rootPath = (Resolve-Path -LiteralPath $Root).ProviderPath
+    $testRoot = Join-Path $rootPath $TestProject
+    $docs = @(Find-RuleDoc -Root $testRoot)
+    $documented = [System.Collections.Generic.HashSet[string]]::new([string[]]@($docs | ForEach-Object { $_.RuleId }), [System.StringComparer]::OrdinalIgnoreCase)
+    $methodNames = [System.Collections.Generic.List[string]]::new()
+    foreach ($doc in $docs) { if ($doc.MethodName) { $methodNames.Add($doc.MethodName) } }
+
+    $rules = [System.Collections.Generic.List[object]]::new()
+    foreach ($block in $Update) {
+        if (@($block.Added).Count -eq 0) { continue }
+        $editorConfigRules = @(Read-EditorConfigRule -Path (Join-Path $rootPath $AnalyzerDirectory $block.EditorConfig))
+        foreach ($id in $block.Added) {
+            $entry = $editorConfigRules | Where-Object { $_.Id -ieq $id } | Select-Object -First 1
+            if (-not $entry) {
+                throw "Added rule $id has no block in $($block.EditorConfig)."
+            }
+            $rules.Add([ordered]@{
+                    RuleId       = $id
+                    Package      = $block.Package
+                    EditorConfig = $block.EditorConfig
+                    Title        = $entry.Title
+                    HelpLink     = Get-RuleHelpLink -RuleId $id -EditorConfigHelpLink $entry.HelpLink
+                    Severity     = $entry.Severity
+                    HasRuleDoc   = $documented.Contains($id)
+                    TargetFile   = ''
+                    IsNewFile    = $false
+                    ClassName    = ''
+                    Namespace    = ''
+                    MethodName   = ''
+                })
+        }
+    }
+
+    $needed = @($rules | Where-Object { -not $_.HasRuleDoc })
+    if ($needed.Count -gt 0) {
+        $targets = @(Get-RuleTestFile -RuleId ([string[]]@($needed | ForEach-Object { $_.RuleId })) -Root $testRoot)
+        for ($index = 0; $index -lt $needed.Count; $index++) {
+            $rule = $needed[$index]
+            $rule.TargetFile = "$($TestProject.TrimEnd('/', '\') -replace '\\', '/')/$($targets[$index].Path)"
+            $rule.IsNewFile = $targets[$index].IsNew
+            $rule.ClassName = $targets[$index].ClassName
+            $rule.Namespace = $targets[$index].Namespace
+            $rule.MethodName = ConvertTo-TestMethodName -Title $rule.Title -RuleId $rule.RuleId -ExistingName $methodNames.ToArray()
+            $methodNames.Add($rule.MethodName)
+        }
+    }
+
+    foreach ($rule in $rules) { [pscustomobject]$rule }
+}
+
+function Update-AnalyzerVersion {
+    <#
+    .SYNOPSIS
+    Moves a Bundled analyzer to a new version in Directory.Packages.props and the .nuspec together.
+
+    .DESCRIPTION
+    The analyzer must have exactly one version reference under Root (its Directory.Packages.props
+    entry) and one <dependency> in the nuspec, at the same version. Otherwise it throws before
+    changing either file, so the two never drift. Each file keeps its encoding (the nuspec's UTF-8
+    BOM) and line endings. Returns Name, Path, From and To, like Update-VersionReference.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Name,
+
+        [Parameter(Mandatory)]
+        [string] $Version,
+
+        [Parameter(Mandatory)]
+        [string] $Root,
+
+        [Parameter(Mandatory)]
+        [string] $NuspecPath
+    )
+
+    $references = @(Find-VersionReference -Name $Name -Root $Root)
+    if ($references.Count -ne 1) {
+        throw "Bundled analyzer '$Name' has $($references.Count) version references under '$Root'; expected exactly one, in Directory.Packages.props."
+    }
+
+    $nuspecFullPath = (Resolve-Path -LiteralPath $NuspecPath).ProviderPath
+    $nuspecText = [System.IO.File]::ReadAllText($nuspecFullPath)
+    $dependencies = @(foreach ($tag in [regex]::Matches($nuspecText, '(?is)<dependency\b[^>]*>')) {
+            $id = [regex]::Match($tag.Value, '(?i)\bid\s*=\s*"(?<id>[^"]*)"')
+            $value = [regex]::Match($tag.Value, $script:VersionPattern)
+            if ($id.Success -and $value.Success -and $id.Groups['id'].Value -ieq $Name) {
+                [pscustomobject]@{ Version = $value.Groups['version'].Value; Index = $tag.Index + $value.Groups['version'].Index; Length = $value.Groups['version'].Length }
+            }
+        })
+    if ($dependencies.Count -ne 1) {
+        throw "The nuspec '$NuspecPath' has $($dependencies.Count) <dependency> entries for '$Name'; expected exactly one."
+    }
+    if ($dependencies[0].Version -ne $references[0].Version) {
+        throw "'$Name' is at $($dependencies[0].Version) in the nuspec but $($references[0].Version) in $($references[0].Path). Fix the drift by hand first."
+    }
+
+    $result = Update-VersionReference -Name $Name -Version $Version -Root $Root -WhatIf:$WhatIfPreference
+    if ($PSCmdlet.ShouldProcess($NuspecPath, "Update $Name from $($dependencies[0].Version) to $Version")) {
+        $bytes = [System.IO.File]::ReadAllBytes($nuspecFullPath)
+        $hasBom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
+        $updated = $nuspecText.Substring(0, $dependencies[0].Index) + $Version + $nuspecText.Substring($dependencies[0].Index + $dependencies[0].Length)
+        [System.IO.File]::WriteAllText($nuspecFullPath, $updated, [System.Text.UTF8Encoding]::new($hasBom))
+    }
+
+    $result
+}
+
+# Fills @@KEY@@ tokens in one pass, so a value that happens to contain a token is never re-filled.
+# Templates are normalised to LF, whatever line endings the module file was checked out with.
+function Format-Template {
+    param([string] $Template, [hashtable] $Value)
+
+    $text = $Template -replace "`r`n", "`n"
+    [regex]::Replace($text, '@@(?<key>[A-Z_]+)@@', {
+            param($match)
+            $key = $match.Groups['key'].Value
+            if (-not $Value.ContainsKey($key)) { throw "Template token @@$key@@ has no value." }
+            [string]$Value[$key]
+        })
+}
+
+function ConvertTo-HiddenComment {
+    param([string] $Name, $InputObject)
+
+    "<!-- ${Name}: $(ConvertTo-Json -InputObject $InputObject -Compress -Depth 6) -->"
+}
+
+function Read-HiddenComment {
+    param([string] $Body, [string] $Name)
+
+    $match = [regex]::Match($Body, "<!-- ${Name}: (?<json>.+?) -->", 'Singleline')
+    if (-not $match.Success) {
+        throw "The body has no '<!-- ${Name}: ... -->' comment; it was not written by the Factory."
+    }
+    $match.Groups['json'].Value | ConvertFrom-Json
+}
+
+function Get-FactoryDay {
+    param([datetime] $Date)
+
+    $Date.ToUniversalTime().ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+$script:PrdTemplate = @'
+## Problem Statement
+
+The analyzer packages included in `Opinionated.DotNet.CodingStandards` have been updated to
+newer versions. The updated packages expose new diagnostic rules that are not yet covered by
+the test suite.
+
+## Solution
+
+Update the outdated analyzer package versions in `Directory.Packages.props` and `.nuspec`,
+regenerate all analyzer editorconfigs, and add test coverage for each newly-discovered rule.
+
+## Updated Packages
+
+| Package | Old Version | New Version |
+|---------|------------|------------|
+@@PACKAGE_ROWS@@
+@@OTHERS@@
+## Newly Discovered Rules
+
+| Rule ID | Editorconfig | Status |
+|---------|-------------|--------|
+@@RULE_ROWS@@
+
+## User Stories
+
+1. As a maintainer, I want the analyzer packages updated so that new rules are enforced on
+   consuming projects.
+2. As a maintainer, I want each new rule covered by a test so that the package's rule coverage
+   is verified.
+3. As a maintainer, I want the test suite to remain green after the update so that the package
+   remains releasable.
+
+## Implementation Decisions
+
+- `Directory.Packages.props` and `.nuspec` versions are updated in lockstep (the
+  `CheckNugetDependenciesMatchProps.cs` script enforces this).
+- `scripts/UpdateAnalyzerEditorConfigs.cs` is re-run after each package bump to pick up
+  added/stale rule IDs in the editorconfig files.
+- Each new rule gets its own issue with guidance on how to write the test and which preconditions
+  to exhaust before marking a rule untestable.
+
+## Testing Decisions
+
+- Each new rule needs exactly one `[RuleDoc]` attribute — either a method-level one on a
+  `[Fact]` test, or a class-level one in `UntestableRules.cs`.
+- Before marking any rule untestable, exhaust the precondition checklist (see AGENTS.md and each
+  per-rule issue).
+- Run new tests in isolation: `dotnet test --no-build -- --filter-method "*MyNewTest*"` (the test
+  project runs on Microsoft.Testing.Platform, so filters go after a bare `--` and are glob-based;
+  the old `--filter "FullyQualifiedName~..."` VSTest form fails on the .NET 10 SDK).
+- Only run the full suite if shared helpers or package content changed.
+
+## Out of Scope
+
+- Rule coverage for non-analyzer dependencies (e.g., `xunit`, `CliWrap`). Any that were outdated
+  are bumped on this branch — CI's repo-wide `--fail-on-updates` gate leaves no choice — but they
+  are not part of the published package, so they get no issue here and no changelog entry.
+- Changing rule severities for existing rules — that is a separate, deliberate change.
+
+## Further Notes
+
+The editorconfig update script adds every new rule at `warning`, whatever its upstream default.
+Review the `Added:` output to identify rules that might warrant a different severity.
+@@RUN@@
+@@STATE@@
+
+'@
+
+function New-AnalyzerPrd {
+    <#
+    .SYNOPSIS
+    Builds the title and body of an Analyzer bump's PRD.
+
+    .DESCRIPTION
+    Takes the Bundled analyzer bumps and other package bumps (Update-AnalyzerVersion /
+    Update-VersionReference results), the Added rules (Get-AddedRulePlan) and the newly stale
+    rules (Get-NewlyStaleRule). The body follows the /update-nuget-packages PRD template and ends
+    with a hidden `factory-state` comment that Read-FactoryState reads back, so later jobs and
+    resumed runs know what this bump changed.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [object[]] $Analyzer,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Other,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Rule,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $NewlyStale,
+
+        [Parameter(Mandatory)]
+        [datetime] $Date,
+
+        [string] $RunUrl
+    )
+
+    $day = Get-FactoryDay -Date $Date
+    $shortName = { param($EditorConfig) $EditorConfig -replace '^Analyzer\.', '' }
+
+    $packageRows = @($Analyzer | ForEach-Object { "| $($_.Name) | $($_.From) | $($_.To) |" }) -join "`n"
+
+    $others = ''
+    if (@($Other).Count -gt 0) {
+        $list = (@($Other | ForEach-Object { "$($_.Name) $($_.From) → $($_.To)" }) -join ', ')
+        $others = "`nOther packages bumped on this branch to satisfy CI's ``--fail-on-updates`` gate (not shipped, no`nchangelog entry): $list.`n"
+    }
+
+    $ruleRows = @(
+        foreach ($entry in $Rule) {
+            $status = if ($entry.HasRuleDoc) { 'Added (already has a Rule doc)' } else { 'Added' }
+            "| $($entry.RuleId) | $(& $shortName $entry.EditorConfig) | $status |"
+        }
+        foreach ($entry in $NewlyStale) {
+            "| $($entry.Id) | $(& $shortName $entry.EditorConfig) | Stale |"
+        }
+    )
+    if ($ruleRows.Count -eq 0) {
+        $ruleRows = @('| _None_ | | |')
+    }
+
+    $state = [ordered]@{
+        date       = $day
+        analyzers  = @($Analyzer | ForEach-Object { [ordered]@{ name = $_.Name; from = $_.From; to = $_.To } })
+        others     = @($Other | ForEach-Object { [ordered]@{ name = $_.Name; from = $_.From; to = $_.To } })
+        added      = @($Rule | ForEach-Object { [ordered]@{ id = $_.RuleId; package = $_.Package } })
+        newlyStale = @($NewlyStale | ForEach-Object { [ordered]@{ id = $_.Id; package = $_.Package } })
+    }
+
+    $body = Format-Template -Template $script:PrdTemplate -Value @{
+        PACKAGE_ROWS = $packageRows
+        OTHERS       = $others
+        RULE_ROWS    = $ruleRows -join "`n"
+        RUN          = if ($RunUrl) { "`nOpened by [this Factory run]($RunUrl).`n" } else { '' }
+        STATE        = ConvertTo-HiddenComment -Name 'factory-state' -InputObject $state
+    }
+
+    [pscustomobject]@{
+        Title = "Update packages $day"
+        Body  = $body
+    }
+}
+
+function Read-FactoryState {
+    <#
+    .SYNOPSIS
+    Reads the hidden `factory-state` comment from a PRD body written by New-AnalyzerPrd.
+
+    .DESCRIPTION
+    Returns an object with date, analyzers and others ({ name, from, to }), added and newlyStale
+    ({ id, package }). Throws when the body has no state.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Body
+    )
+
+    Read-HiddenComment -Body $Body -Name 'factory-state'
+}
+
+$script:RuleTicketTemplate = @'
+## Parent
+
+@@PRD@@
+
+## What to build
+
+Add a test (or untestable declaration) for rule **@@RULEID@@** — *@@TITLE@@* — from the
+`@@PACKAGE@@` analyzer.
+
+## Acceptance criteria
+
+- [ ] Either a `[Fact]` with `[RuleDoc("@@RULEID@@", ...)]` exists in `@@TARGET@@`, or a
+      class-level `[RuleDoc("@@RULEID@@", ..., Untestable = "...")]` exists in `UntestableRules.cs`
+- [ ] `RuleDocCoverageShould` reports no missing, duplicate or orphaned `[RuleDoc]` entry **for
+      `@@RULEID@@`**. Other rules added by this same bump may still show as uncovered until their own
+      issues land. That is expected and does not fail this issue. The final rule-reference issue
+      requires the whole coverage test to pass.
+- [ ] If testable: `dotnet test --no-build -- --filter-method "*@@METHOD@@*"` passes
+
+## How to implement the test
+
+@@INTRO@@
+
+```csharp
+[Fact]
+[RuleDoc("@@RULEID@@", "@@TITLE_CS@@",
+    HelpLink = "@@HELPLINK@@")]
+public async Task @@METHOD@@()
+{
+    using var project = await CreateProjectBuilderAsync();
+    await project.AddFileAsync("Program.cs", """
+        namespace test;
+        // TODO: add code that triggers @@RULEID@@
+        public static class Program { public static int Main() => 0; }
+        """);
+    var buildOutput = await project.BuildAndGetOutputAsync();
+    buildOutput.HasError("@@RULEID@@").ShouldBeTrue();
+}
+```
+
+## Precondition checklist (exhaust before marking untestable)
+
+Work through these in order:
+
+1. **Add a package reference** if the rule guards on types in an external package:
+   - Logging rules (`CA1727`, `CA1848`, `CA2253`, `CA2254`, `CA2017`, `CA1873`, `CA2023`):
+     add `("Microsoft.Extensions.Logging.Abstractions", "10.0.0")` to `packageReferences`.
+   - ASP.NET Core MVC rules (`CA5391`, `CA5395`):
+     add `("Microsoft.AspNetCore.Mvc", "2.3.10")` and set
+     `properties: [("NuGetAudit", "false"), ("NoWarn", "NU1903;NU1902;CA1515;CA1822")]`.
+
+2. **Use stub types** if the rule merely requires a type to exist in the compilation (no real
+   package needed — just declare a matching type with the right name/namespace in `Program.cs`).
+
+3. **Pin `LangVersion=12`** if C# 13 might route single-argument calls to a new `ReadOnlySpan`
+   overload that the analyzer can't match (known to affect `CA1842`, `CA1843`).
+
+4. **Opt out of the `InternalsVisibleTo` suppression** if the rule is friend-assembly-sensitive
+   (e.g., `CA1852`). The package injects an `InternalsVisibleTo` for the test project, which
+   silences these rules. `CreateProjectBuilderAsync` has no parameter for this; add an
+   `.editorconfig` to the project instead:
+   ```csharp
+   await project.AddFileAsync(".editorconfig", """
+       [*.cs]
+       dotnet_code_quality.@@RULEID@@.ignore_internalsvisibleto = true
+       """);
+   ```
+
+5. **Check `EnforceOnBuild` in Roslyn source** — rules tagged `EnforceOnBuild.Never` are
+   structurally silent at `dotnet build` regardless of editorconfig severity. If confirmed,
+   mark untestable and cite the source file + the `EnforceOnBuild.cs` / `EnforceOnBuildValues.cs`
+   reference.
+
+6. **Check the reporting analyzer's assembly path** — if the reporting class lives in a
+   `src/Features/` path (not `src/Analyzers/`), it is IDE/LSP-only and cannot run at build time.
+   Mark untestable and cite the path.
+
+7. **Check mscorlib gate** — rules that assert `System.String` is in `mscorlib` cannot fire on
+   `net10.0` (it lives in `System.Private.CoreLib`). Mark untestable with that explanation.
+
+Only move the rule to `UntestableRules.cs` after exhausting all of the above.
+
+## Blocked by
+
+None — can start immediately.
+
+## User stories addressed
+
+- User story 2 (add test coverage for each newly-discovered rule)
+
+@@METADATA@@
+
+'@
+
+function New-RuleTicket {
+    <#
+    .SYNOPSIS
+    Builds the title and body of the Ticket for one Added rule.
+
+    .DESCRIPTION
+    Takes one Get-AddedRulePlan entry and the PRD reference (e.g. '#140'). The body follows the
+    /update-nuget-packages per-rule template, with the Precondition checklist, and ends with a
+    hidden `factory-rule` comment (Read-RuleTicket) that carries the rule ID, title, help link,
+    target test file, class, namespace and suggested method name for the implement job.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Rule,
+
+        [Parameter(Mandatory)]
+        [string] $Prd
+    )
+
+    $intro = if ($Rule.IsNewFile) {
+        "Create ``$($Rule.TargetFile)`` with the class ``$($Rule.ClassName)`` in namespace ``$($Rule.Namespace)``, shaped like the other test classes in its folder (``public class $($Rule.ClassName)(PackageFixture fixture, ITestOutputHelper testOutputHelper) : CodingStandardsTestBase(fixture, testOutputHelper)``), and add a ``[Fact]`` to it:"
+    }
+    else {
+        "Add a ``[Fact]`` to ``$($Rule.TargetFile)``:"
+    }
+
+    $metadata = [ordered]@{
+        ruleId     = $Rule.RuleId
+        package    = $Rule.Package
+        title      = $Rule.Title
+        helpLink   = $Rule.HelpLink
+        targetFile = $Rule.TargetFile
+        isNewFile  = [bool]$Rule.IsNewFile
+        className  = $Rule.ClassName
+        namespace  = $Rule.Namespace
+        methodName = $Rule.MethodName
+    }
+
+    $body = Format-Template -Template $script:RuleTicketTemplate -Value @{
+        PRD      = $Prd
+        RULEID   = $Rule.RuleId
+        TITLE    = $Rule.Title
+        TITLE_CS = $Rule.Title.Replace('\', '\\').Replace('"', '\"')
+        PACKAGE  = $Rule.Package
+        TARGET   = $Rule.TargetFile
+        METHOD   = $Rule.MethodName
+        HELPLINK = $Rule.HelpLink
+        INTRO    = $intro
+        METADATA = ConvertTo-HiddenComment -Name 'factory-rule' -InputObject $metadata
+    }
+
+    [pscustomobject]@{
+        Title = "Test $($Rule.RuleId)"
+        Body  = $body
+    }
+}
+
+function Read-RuleTicket {
+    <#
+    .SYNOPSIS
+    Reads the hidden `factory-rule` comment from a Ticket body written by New-RuleTicket.
+
+    .DESCRIPTION
+    Returns ruleId, package, title, helpLink, targetFile, isNewFile, className, namespace and
+    methodName. Throws when the body has none (e.g. the `Update rule reference` Ticket).
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Body
+    )
+
+    Read-HiddenComment -Body $Body -Name 'factory-rule'
+}
+
+$script:RuleReferenceTicketTemplate = @'
+## Parent
+
+@@PRD@@
+
+## What to build
+
+Regenerate `docs/rule-reference.md` now that all new rule tests from this bump have been
+written (or declared untestable). The reference is generated from the editorconfig files and
+the test assembly's `[RuleDoc]` attributes, so it must be regenerated **after** all per-rule
+issues are complete to include the correct test links.
+
+## Acceptance criteria
+
+- [ ] `RuleDocCoverageShould` passes in full (every active rule covered exactly once)
+- [ ] `docs/rule-reference.md` has been regenerated and the new rule IDs appear in it
+- [ ] The file is committed
+
+## How to implement
+
+Run the generation script:
+
+```powershell
+dotnet ./scripts/GenerateRuleReference.cs
+```
+
+Verify the new rule IDs appear in `docs/rule-reference.md`, then commit.
+
+## Blocked by
+
+@@BLOCKERS@@
+
+## User stories addressed
+
+- User story 3 (test suite remains green and package remains releasable)
+
+'@
+
+function New-RuleReferenceTicket {
+    <#
+    .SYNOPSIS
+    Builds the title and body of the final `Update rule reference` Ticket.
+
+    .DESCRIPTION
+    -Blocker lists every per-rule Ticket (e.g. '#141'), one line each; the native blocked-by
+    edges are made separately. With no per-rule Tickets it can start immediately.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Prd,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [string[]] $Blocker
+    )
+
+    $blockers = if (@($Blocker).Count -gt 0) { (@($Blocker | ForEach-Object { "- $_" }) -join "`n") } else { 'None — can start immediately.' }
+
+    [pscustomobject]@{
+        Title = 'Update rule reference'
+        Body  = Format-Template -Template $script:RuleReferenceTicketTemplate -Value @{ PRD = $Prd; BLOCKERS = $blockers }
+    }
+}
+
+function New-AnalyzerSetupCommit {
+    <#
+    .SYNOPSIS
+    Builds the branch name and commit message for an Analyzer bump's setup commit.
+
+    .DESCRIPTION
+    The branch is feat/<PRD>-update-packages-YYYY-MM-DD (AGENTS.md's PRD-linked rule, from the
+    PRD title `Update packages YYYY-MM-DD`). The commit message lists every bump. -Prd is the PRD
+    number, or a placeholder such as '<PRD>' on a dry run, which creates no PRD.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Prd,
+
+        [Parameter(Mandatory)]
+        [object[]] $Analyzer,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Other,
+
+        [Parameter(Mandatory)]
+        [datetime] $Date
+    )
+
+    $lines = @("Bump analyzer packages for PRD #$Prd", '') +
+        @(@($Analyzer) + @($Other) | ForEach-Object { "Bump $($_.Name) from $($_.From) to $($_.To)" })
+
+    [pscustomobject]@{
+        Branch        = "feat/$Prd-update-packages-$(Get-FactoryDay -Date $Date)"
+        CommitMessage = $lines -join "`n"
+    }
+}
+
+# The files an Analyzer bump's setup commit may change: version references and regenerated
+# analyzer editorconfigs. Build repair (#66) commits its own changes separately.
+$script:SetupChangeAllowList = @(
+    '^Directory\.Packages\.props$'
+    '^packages/Opinionated\.DotNet\.CodingStandards/Opinionated\.DotNet\.CodingStandards\.nuspec$'
+    '^(?:.+/)?[^/]+\.csproj$'
+    '^packages/Opinionated\.DotNet\.CodingStandards/pkgsrc/config/analyzers/Analyzer\.[^/]+\.editorconfig$'
+)
+
+function Get-DisallowedSetupChange {
+    <#
+    .SYNOPSIS
+    Returns the changed files an Analyzer bump's setup commit must not contain.
+
+    .DESCRIPTION
+    Allowed: Directory.Packages.props, the Package's .nuspec, any .csproj and the analyzer
+    editorconfigs under pkgsrc/config/analyzers. Paths are repo-relative; either separator works.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [string[]] $Path
+    )
+
+    foreach ($candidate in $Path) {
+        $normalised = $candidate -replace '\\', '/'
+        if (-not ($script:SetupChangeAllowList | Where-Object { $normalised -match $_ })) {
+            $candidate
+        }
+    }
+}
+
+Export-ModuleMember -Function Get-DisallowedSetupChange, New-AnalyzerPrd,Read-FactoryState, New-RuleTicket, Read-RuleTicket, New-RuleReferenceTicket, New-AnalyzerSetupCommit, Update-AnalyzerVersion,Get-AddedRulePlan,Find-RuleDoc,Get-RuleTestFile, Get-RuleHelpLink,ConvertTo-TestMethodName, Read-EditorConfigRule, Get-NextVersionTag,Read-OutdatedReport, Get-BundledAnalyzerId, Select-BumpPath, ConvertFrom-ForcePackage, Find-VersionReference, Update-VersionReference, Find-OpenFactoryWork, New-LightweightChange, Get-MergeAction, New-FailureComment, Read-EditorConfigUpdate, Get-NewlyStaleRule
