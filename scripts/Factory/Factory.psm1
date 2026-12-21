@@ -1531,3 +1531,350 @@ function Get-DisallowedSetupChange {
 }
 
 Export-ModuleMember -Function Get-DisallowedSetupChange, New-AnalyzerPrd,Read-FactoryState, New-RuleTicket, Read-RuleTicket, New-RuleReferenceTicket, New-AnalyzerSetupCommit, Update-AnalyzerVersion,Get-AddedRulePlan,Find-RuleDoc,Get-RuleTestFile, Get-RuleHelpLink,ConvertTo-TestMethodName, Read-EditorConfigRule, Get-NextVersionTag,Read-OutdatedReport, Get-BundledAnalyzerId, Select-BumpPath, ConvertFrom-ForcePackage, Find-VersionReference, Update-VersionReference, Find-OpenFactoryWork, New-LightweightChange, Get-MergeAction, New-FailureComment, Read-EditorConfigUpdate, Get-NewlyStaleRule
+
+#region Open PR (#64)
+# The open-pr job of an Analyzer bump: the generated changelog section, the freshness re-check's
+# verdict and the PR body. Exported separately so this block merges cleanly with other tickets'.
+
+$script:ChangelogWidth = 90
+
+# Word-wraps one changelog bullet at $script:ChangelogWidth columns with a two-space continuation
+# indent. A single word longer than the width stays on its own line.
+function Format-ChangelogBullet {
+    param([string] $Text)
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $line = '-'
+    foreach ($word in ($Text -split ' ' | Where-Object { $_ })) {
+        if ($line.Length + 1 + $word.Length -gt $script:ChangelogWidth -and $line.Trim() -ne '-') {
+            $lines.Add($line)
+            $line = ' '
+        }
+        $line += " $word"
+    }
+    $lines.Add($line)
+    $lines -join "`n"
+}
+
+# Changelog entries name a rule by its title in running text, so the first letter is lowered,
+# unless the title starts with an acronym ("URIs ...") or a non-letter.
+function ConvertTo-ChangelogTitle {
+    param([string] $Title)
+
+    if ($Title.Length -ge 2 -and [char]::IsUpper($Title[0]) -and -not [char]::IsUpper($Title[1])) {
+        return [char]::ToLowerInvariant($Title[0]) + $Title.Substring(1)
+    }
+    $Title
+}
+
+function New-ChangelogSection {
+    <#
+    .SYNOPSIS
+    Builds the changelog section of an Analyzer bump's patch Release.
+
+    .DESCRIPTION
+    -Added takes the Added rules (Id, Title, Severity: the curated editorconfig severity);
+    -Analyzer the Bundled analyzer bumps (name, from, to: the factory-state shape); -Removed the
+    newly Stale rules (Id, Title, Package). Packages that aren't Bundled analyzers are never
+    passed in, so they never reach the changelog. `### Added` and `### Removed` are left out when
+    empty; `### Changed` lists one "Bumped X from a to b." line per analyzer, by name. Bullets wrap
+    at 90 columns. Returns LF text with no trailing newline.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [ValidatePattern('^v\d+\.\d+\.\d+$')]
+        [string] $Version,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Added,
+
+        [Parameter(Mandatory)]
+        [object[]] $Analyzer,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Removed
+    )
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add("## [$Version]")
+
+    if (@($Added).Count -gt 0) {
+        $lines.AddRange([string[]]@('', '### Added', ''))
+        foreach ($rule in $Added) {
+            $article = if ($rule.Severity -match '^[aeiou]') { 'an' } else { 'a' }
+            $lines.Add((Format-ChangelogBullet "``$($rule.Id)`` ($(ConvertTo-ChangelogTitle $rule.Title)) is enforced as $article **$($rule.Severity)**."))
+        }
+    }
+
+    $lines.AddRange([string[]]@('', '### Changed', ''))
+    foreach ($package in ($Analyzer | Sort-Object -Property name)) {
+        $lines.Add("- Bumped $($package.name) from $($package.from) to $($package.to).")
+    }
+
+    if (@($Removed).Count -gt 0) {
+        $lines.AddRange([string[]]@('', '### Removed', ''))
+        foreach ($rule in $Removed) {
+            $bump = $Analyzer | Where-Object { $_.name -ieq $rule.Package } | Select-Object -First 1
+            $by = if ($bump) { "$($rule.Package) $($bump.to)" } else { $rule.Package }
+            $lines.Add((Format-ChangelogBullet "``$($rule.Id)`` ($(ConvertTo-ChangelogTitle $rule.Title)) is no longer reported by $by."))
+        }
+    }
+
+    $lines -join "`n"
+}
+
+function Add-ChangelogSection {
+    <#
+    .SYNOPSIS
+    Inserts a release section into CHANGELOG.md text, directly below `## [Unreleased]`.
+
+    .DESCRIPTION
+    `## [Unreleased]` stays, empty, followed by one blank line and the new section, then the
+    previous release. Keeps the changelog's line endings. Throws when there is no Unreleased
+    heading, when Unreleased has content (it would end up under the wrong release) or when the
+    changelog already has the section's version (a re-run must not add it twice).
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Changelog,
+
+        [Parameter(Mandatory)]
+        [string] $Section
+    )
+
+    $newline = if ($Changelog.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $text = $Changelog -replace "`r`n", "`n"
+
+    $heading = [regex]::Match($Section, '^## \[(?<version>v[^\]]+)\]')
+    if (-not $heading.Success) {
+        throw "The section must start with a '## [vX.Y.Z]' heading."
+    }
+    $version = $heading.Groups['version'].Value
+    if ($text -match "(?im)^##\s*\[$([regex]::Escape($version))\]") {
+        throw "The changelog already has a section for $version."
+    }
+
+    $unreleased = [regex]::Match($text, '(?m)^## \[Unreleased\][ \t]*\n(?<content>(?:(?!## ).*\n)*?)(?=## |\z)')
+    if (-not $unreleased.Success) {
+        throw "The changelog has no '## [Unreleased]' heading to insert $version below."
+    }
+    if ($unreleased.Groups['content'].Value.Trim()) {
+        throw "'## [Unreleased]' has content; move it into a release by hand before the Factory adds $version."
+    }
+
+    $insertAt = $unreleased.Index + $unreleased.Length
+    $updated = $text.Substring(0, $insertAt).TrimEnd("`n") + "`n`n" + ($Section -replace "`r`n", "`n").TrimEnd("`n") + "`n`n" + $text.Substring($insertAt)
+    $updated -replace "`n", $newline
+}
+
+function Get-FreshnessVerdict {
+    <#
+    .SYNOPSIS
+    Classifies the result of the open-pr job's freshness re-check.
+
+    .DESCRIPTION
+    Before the PR is pushed, the outdated gate runs again; whatever was published during the run
+    is bumped in the working tree. -Analyzer and -Other are those bumps (Update-AnalyzerVersion /
+    Update-VersionReference results); -Update is the editorconfig regeneration's parsed output
+    (Read-EditorConfigUpdate), empty when no analyzer was bumped. Returns Action, AddedRule and
+    Message. Action is:
+    - Current: nothing newer was published.
+    - FoldIn: only packages that aren't Bundled analyzers, or analyzer versions that add no rules.
+    - Fail: a newer analyzer version adds rules, which need Rule coverage this run cannot give.
+      The Message names the versions and rules and points to `resume_prd`; nothing may be pushed.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Analyzer,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Other,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Update,
+
+        [Parameter(Mandatory)]
+        [int] $Prd
+    )
+
+    $added = [string[]]@($Update | ForEach-Object { @($_.Added) } | Where-Object { $_ })
+    $bumps = (@(@($Analyzer) + @($Other) | ForEach-Object { "$($_.Name) $($_.From) -> $($_.To)" }) -join ', ')
+
+    if ($added.Count -gt 0) {
+        $message = @(
+            "A Bundled analyzer published a version with new rules while this run was going: $bumps. It adds $($added -join ', '), which need Rule coverage, so the Factory will not fold it in. Nothing was pushed."
+            ''
+            "Add Tickets for the new rules, or wait and let a later run pick the version up, then re-run the Factory with ``workflow_dispatch`` and ``resume_prd: $Prd``."
+        ) -join "`n"
+        return [pscustomobject]@{ Action = 'Fail'; AddedRule = $added; Message = $message }
+    }
+
+    if (@($Analyzer).Count + @($Other).Count -eq 0) {
+        return [pscustomobject]@{ Action = 'Current'; AddedRule = [string[]]@(); Message = 'Nothing newer was published during the run.' }
+    }
+
+    [pscustomobject]@{ Action = 'FoldIn'; AddedRule = [string[]]@(); Message = "Folded in versions published during the run: $bumps." }
+}
+
+function Merge-FactoryState {
+    <#
+    .SYNOPSIS
+    Folds the freshness re-check's bumps into an Analyzer bump's factory-state.
+
+    .DESCRIPTION
+    -State is Read-FactoryState's result. A folded-in package keeps the version it started from
+    and moves to the new target; a package new to the bump is added. Bundled analyzers (-Analyzer)
+    and other packages (-Other) stay in their own lists, so other packages never reach the
+    changelog or the nuspec. Rules in -NewlyStale (Get-NewlyStaleRule results) are added once.
+    Returns a new state; the input is not changed.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [object] $State,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Analyzer,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Other,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $NewlyStale
+    )
+
+    $merge = {
+        param($Existing, $Bumps)
+        $list = [System.Collections.Generic.List[object]]::new()
+        foreach ($package in @($Existing)) {
+            $list.Add([pscustomobject]@{ name = $package.name; from = $package.from; to = $package.to })
+        }
+        foreach ($bump in @($Bumps)) {
+            $match = $list | Where-Object { $_.name -ieq $bump.Name } | Select-Object -First 1
+            if ($match) { $match.to = $bump.To }
+            else { $list.Add([pscustomobject]@{ name = $bump.Name; from = $bump.From; to = $bump.To }) }
+        }
+        , $list.ToArray()
+    }
+
+    $stale = [System.Collections.Generic.List[object]]::new()
+    foreach ($rule in @(Get-OptionalProperty $State 'newlyStale')) {
+        $stale.Add([pscustomobject]@{ id = $rule.id; package = $rule.package })
+    }
+    foreach ($rule in @($NewlyStale)) {
+        if (-not ($stale | Where-Object { $_.id -ieq $rule.Id })) {
+            $stale.Add([pscustomobject]@{ id = $rule.Id; package = $rule.Package })
+        }
+    }
+
+    [pscustomobject]@{
+        date       = $State.date
+        analyzers  = & $merge (Get-OptionalProperty $State 'analyzers') $Analyzer
+        others     = & $merge (Get-OptionalProperty $State 'others') $Other
+        added      = @(Get-OptionalProperty $State 'added')
+        newlyStale = $stale.ToArray()
+    }
+}
+
+# Returns a `## <Name>` section of a Markdown body, heading included and trailing blank lines
+# trimmed, or nothing when the body has no such section.
+function Get-MarkdownSection {
+    param([string] $Body, [string] $Name)
+
+    $match = [regex]::Match(($Body -replace "`r`n", "`n"), "(?ms)^## $([regex]::Escape($Name))[ \t]*\n.*?(?=^## |^<!--|\z)")
+    if ($match.Success) {
+        $match.Value.TrimEnd()
+    }
+}
+
+function New-AnalyzerPr {
+    <#
+    .SYNOPSIS
+    Builds the title, branch, body and commit message of an Analyzer bump's PR.
+
+    .DESCRIPTION
+    -State is the factory-state after the freshness re-check (Merge-FactoryState). The title is
+    the PRD's (`Update packages YYYY-MM-DD`) and the branch the one prepare pushed
+    (feat/<PRD>-update-packages-YYYY-MM-DD). The body opens with `Closes #<PRD>`, reuses the
+    PRD's Problem Statement and Solution, lists the updated packages and shows the changelog
+    section. The commit message names the changelog version and every package the re-check
+    folded in (-FoldedIn: Update-AnalyzerVersion / Update-VersionReference results).
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [int] $Prd,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string] $PrdBody,
+
+        [Parameter(Mandatory)]
+        [object] $State,
+
+        [Parameter(Mandatory)]
+        [string] $Version,
+
+        [Parameter(Mandatory)]
+        [string] $Changelog,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $FoldedIn,
+
+        [string] $RunUrl
+    )
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.AddRange([string[]]@("Closes #$Prd", '', "Analyzer bump opened by the Factory. Merging it releases $Version."))
+    foreach ($name in 'Problem Statement', 'Solution') {
+        $section = Get-MarkdownSection -Body $PrdBody -Name $name
+        if ($section) { $lines.AddRange([string[]]@('', $section)) }
+    }
+
+    $lines.AddRange([string[]]@('', '## Updated packages', '', '| Package | From | To |', '| --- | --- | --- |'))
+    foreach ($package in @($State.analyzers)) {
+        $lines.Add("| $($package.name) | $($package.from) | $($package.to) |")
+    }
+    $others = @(Get-OptionalProperty $State 'others')
+    if ($others.Count -gt 0) {
+        $list = (@($others | ForEach-Object { "$($_.name) $($_.from) → $($_.to)" }) -join ', ')
+        $lines.AddRange([string[]]@('', "Other packages bumped on this branch to satisfy CI's ``--fail-on-updates`` gate (not shipped, no`nchangelog entry): $list."))
+    }
+
+    $lines.AddRange([string[]]@('', '## Changelog', '', ($Changelog -replace "`r`n", "`n").TrimEnd()))
+    if ($RunUrl) {
+        $lines.AddRange([string[]]@('', "Opened by [this Factory run]($RunUrl)."))
+    }
+
+    $commit = @("Add the $Version changelog for PRD #$Prd")
+    if (@($FoldedIn).Count -gt 0) {
+        $commit += @('') + @($FoldedIn | ForEach-Object { "Bump $($_.Name) from $($_.From) to $($_.To)" })
+    }
+
+    [pscustomobject]@{
+        Title         = "Update packages $($State.date)"
+        Branch        = "feat/$Prd-update-packages-$($State.date)"
+        Body          = ($lines -join "`n") + "`n"
+        CommitMessage = $commit -join "`n"
+    }
+}
+
+Export-ModuleMember -Function New-ChangelogSection, Add-ChangelogSection, Get-FreshnessVerdict, Merge-FactoryState, New-AnalyzerPr
+#endregion Open PR (#64)

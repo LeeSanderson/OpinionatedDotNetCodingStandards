@@ -6,8 +6,12 @@
 
 .DESCRIPTION
     Every GitHub write here uses FACTORY_TOKEN (pushed via Invoke-WithFactoryGitCredential, and
-    GH_TOKEN for `gh`), so that CI runs on the PR. It refuses to reuse a branch that already exists
-    on the remote and never force-pushes.
+    GH_TOKEN for `gh`), so that CI runs on the PR. It never force-pushes. By default it creates the
+    branch and refuses one that already exists on the remote.
+
+    With -ExistingBranch (an Analyzer bump, whose branch prepare pushed and implement extended) it
+    instead requires the branch to exist on the remote and to be checked out, commits on top of it
+    and pushes fast-forward only: if the remote branch moved meanwhile, the push is rejected.
 
     Step outputs: pr_number and pr_url (empty on a dry run). pr_number is written as soon as the PR
     exists, so the failure notifier can still find the PR if arming auto-merge fails.
@@ -35,6 +39,9 @@ param(
     [string] $AuthorEmail = 'opinionated-factory@users.noreply.github.com',
 
     [string] $ArtifactDirectory = (Join-Path ([System.IO.Path]::GetTempPath()) 'factory-artifacts'),
+
+    # Commit on top of a branch that already exists on the remote instead of creating it.
+    [switch] $ExistingBranch,
 
     [switch] $DryRun
 )
@@ -68,11 +75,22 @@ $remoteBranch = git ls-remote --heads origin $Branch
 if ($LASTEXITCODE -ne 0) {
     throw "Could not check whether '$Branch' exists on the remote."
 }
-if ($remoteBranch) {
+if ($ExistingBranch) {
+    if (-not $remoteBranch) {
+        throw "The branch '$Branch' does not exist on the remote; there is nothing to open the PR from."
+    }
+    $current = (Invoke-Native git rev-parse --abbrev-ref HEAD | Select-Object -Last 1).Trim()
+    if ($current -ne $Branch) {
+        throw "The checkout is on '$current', not '$Branch'. Check out the Analyzer bump branch before publishing."
+    }
+}
+elseif ($remoteBranch) {
     throw "The branch '$Branch' already exists on the remote. The Factory never reuses or force-pushes a branch; delete it or finish it by hand."
 }
+else {
+    Invoke-Native git switch --create $Branch | Out-Null
+}
 
-Invoke-Native git switch --create $Branch | Out-Null
 Invoke-Native git -c "user.name=$AuthorName" -c "user.email=$AuthorEmail" commit --file $CommitMessagePath | Out-Null
 Invoke-WithFactoryGitCredential {
     Invoke-Native git push origin "HEAD:refs/heads/$Branch" | Out-Null
