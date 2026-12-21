@@ -179,19 +179,17 @@ jobs:
 
       # Build repair (#66), only when the build failed. A new Rule probably fires on the repo's own
       # code (Dogfooding): Claude fixes the code, the script checks Claude's diff against the
-      # allow-list (src/, tests/, scripts/ only; no Payload, editorconfig, MSBuild file, Severity
-      # or inline suppression), the build runs again from clean, and a green repair is committed
-      # on its own with a Claude co-author line before the setup commit. A broken allow-list or a
-      # red rebuild fails the job before any GitHub write; notify-failure reports it. A fix that
-      # needs a Severity change is a human decision.
-      - name: Install Claude Code
+      # allow-list (C# source under src/, tests/, scripts/ only; no Payload, editorconfig, MSBuild
+      # file, Severity, inline suppression or file-based app directive), the build runs again
+      # from clean, and a green repair is committed on its own with a Claude co-author line before
+      # the setup commit. A broken allow-list or a red rebuild fails the job before any GitHub
+      # write; notify-failure reports it. A fix that needs a Severity change is a human decision.
+      #
+      # The publish step below holds FACTORY_TOKEN, so Claude and both builds of its code run as
+      # the sandbox user, like every other Claude step (ADR 0001).
+      - name: Set up the sandbox user and Claude Code
         if: steps.build.outcome == 'failure'
-        env:
-          DISABLE_AUTOUPDATER: 1
-        run: |
-          npm install --global "@anthropic-ai/claude-code@$env:CLAUDE_CODE_VERSION"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          claude --version
+        run: ./scripts/Factory/Initialize-FactorySandbox.ps1 -ClaudeCodeVersion $env:CLAUDE_CODE_VERSION
 
       # The only secret this step gets is CLAUDE_CODE_OAUTH_TOKEN (ADR 0001); checkout persisted
       # no credential. The script saves the checker scripts outside the checkout before Claude runs.
@@ -200,10 +198,6 @@ jobs:
         timeout-minutes: 40
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          DISABLE_AUTOUPDATER: 1
-          # A Release build of the solution can take longer than Claude's default 2-minute Bash limit.
-          BASH_DEFAULT_TIMEOUT_MS: 900000
-          BASH_MAX_TIMEOUT_MS: 900000
         run: >
           ./scripts/Factory/Invoke-ClaudeBuildRepair.ps1
           -BuildLogPath "$env:RUNNER_TEMP/factory-prepare/build.log"
@@ -219,11 +213,17 @@ jobs:
           -StateDirectory "$env:RUNNER_TEMP/factory-repair"
           -OutputDirectory "$env:RUNNER_TEMP/factory-prepare"
 
+      # In the sandbox too: this builds Claude's code. Uses the saved copy of the scripts.
       - name: Rebuild after the repair
         if: steps.build.outcome == 'failure'
         run: |
-          dotnet build Opinionated.DotNet.CodingStandards.slnx --configuration Release | Tee-Object -FilePath "$env:RUNNER_TEMP/factory-prepare/build-after-repair.log"
-          if ($LASTEXITCODE -ne 0) {
+          . "$env:RUNNER_TEMP/factory-repair/Factory/Actions.ps1"
+          . "$env:RUNNER_TEMP/factory-repair/Factory/Sandbox.ps1"
+          Invoke-FactorySandbox -FilePath dotnet -ArgumentList @('build', 'Opinionated.DotNet.CodingStandards.slnx', '--configuration', 'Release') -TimeoutMinutes 30 2>&1 |
+            Tee-Object -FilePath "$env:RUNNER_TEMP/factory-prepare/build-after-repair.log"
+          $exitCode = $LASTEXITCODE
+          Stop-FactorySandboxProcess
+          if ($exitCode -ne 0) {
             Write-Host "::error title=Build still fails after the repair::Claude's repair passed the allow-list but the build is still red. The fix may need a Severity change, which is a human decision. See build-after-repair.log and repair.diff in the factory-prepare artifact."
             exit 1
           }
@@ -245,6 +245,7 @@ jobs:
           ./scripts/Factory/Publish-AnalyzerPrd.ps1
           -BumpPath $env:BUMP_PATH
           -ArtifactDirectory "$env:RUNNER_TEMP/factory-artifacts"
+          -DiffBase $env:GITHUB_SHA
           -DryRun:($env:DRY_RUN -eq 'true')
 
       - name: Upload prepare logs

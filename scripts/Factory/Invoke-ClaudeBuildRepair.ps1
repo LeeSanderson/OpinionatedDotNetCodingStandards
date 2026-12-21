@@ -12,15 +12,15 @@
     - copies scripts/Factory to -StateDirectory/Factory. The checks and the commit run from that
       copy, never from the checkout Claude has just edited.
 
-    Claude gets only file tools and `dotnet build` (ADR 0001). It never sees a write token: this
-    step must receive only CLAUDE_CODE_OAUTH_TOKEN, and the script refuses to run when a GitHub
-    token is in its environment. Claude's own report is not trusted; Confirm-BuildRepair.ps1 and
-    a rebuild decide whether the repair stands.
+    Claude runs through Invoke-FactoryClaude (Sandbox.ps1) as the sandbox user that
+    Initialize-FactorySandbox.ps1 created, like every other Claude step (ADR 0001): it can write
+    the checkout but not .git, and it cannot see this job's processes, $GITHUB_ENV or the runner
+    user's git config. It gets only file tools and `dotnet build`, which also runs as the sandbox
+    user. The step must receive only CLAUDE_CODE_OAUTH_TOKEN; the script refuses to run when a
+    GitHub token is in its environment. Claude's own report is not trusted: Confirm-BuildRepair.ps1
+    and a sandboxed rebuild decide whether the repair stands.
 
     Writes repair-prompt.md and claude-result.json to -OutputDirectory.
-
-    Kept self-contained on purpose: the Claude invocation here may later share an installer and
-    runner with the Ticket loop (#63).
 #>
 [CmdletBinding()]
 param(
@@ -35,22 +35,18 @@ param(
 
     [string] $Model = $env:FACTORY_MODEL_TICKET,
 
-    [int] $MaxTurns = 60
+    [int] $MaxTurns = 60,
+
+    [int] $TimeoutMinutes = 35
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Actions.ps1')
+. (Join-Path $PSScriptRoot 'Sandbox.ps1')
 . (Join-Path $PSScriptRoot 'BuildRepair.ps1')
 Import-Module (Join-Path $PSScriptRoot 'Factory.psm1') -Force
 
-foreach ($name in 'FACTORY_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN') {
-    if (-not [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($name))) {
-        throw "$name is set. A Claude step must receive only CLAUDE_CODE_OAUTH_TOKEN (ADR 0001)."
-    }
-}
-if ([string]::IsNullOrWhiteSpace($env:CLAUDE_CODE_OAUTH_TOKEN)) {
-    throw 'CLAUDE_CODE_OAUTH_TOKEN is not set. Build repair runs Claude Code with it.'
-}
+Assert-ClaudeStepEnvironment
 if ([string]::IsNullOrWhiteSpace($Model)) {
     throw 'No model: set FACTORY_MODEL_TICKET or pass -Model.'
 }
@@ -77,50 +73,25 @@ try {
     Copy-Item -LiteralPath $PSScriptRoot -Destination (Join-Path $StateDirectory 'Factory') -Recurse -Force
 
     $template = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'prompts' 'repair-build.md') -Raw
-    $promptPath = Join-Path $OutputDirectory 'repair-prompt.md'
-    New-BuildRepairPrompt -Template $template -BuildError $errors | Set-Content -LiteralPath $promptPath -NoNewline
+    $prompt = New-BuildRepairPrompt -Template $template -BuildError $errors
+    Set-Content -LiteralPath (Join-Path $OutputDirectory 'repair-prompt.md') -Value $prompt -NoNewline
 
-    # Soft limits for the CLI; the script's diff check is the authority. Edit rules cover Write.
-    $tools = 'Read,Edit,Write,Glob,Grep,Bash'
-    $allowed = @('Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(dotnet build *)')
-    $denied = @(
-        'Bash(git *)', 'Bash(gh *)', 'WebFetch', 'WebSearch', 'mcp__*'
-        'Edit(.git/**)', 'Edit(.github/**)', 'Edit(.claude/**)', 'Edit(packages/**)', 'Edit(scripts/Factory/**)'
-        'Edit(**/*.editorconfig)', 'Edit(**/.editorconfig)', 'Edit(**/*.globalconfig)', 'Edit(**/.globalconfig)', 'Edit(**/*.ruleset)'
-        'Edit(**/GlobalSuppressions*)', 'Edit(**/BannedSymbols*)'
-        'Edit(**/*.csproj)', 'Edit(**/*.props)', 'Edit(**/*.targets)', 'Edit(**/*.rsp)', 'Edit(**/*.user)'
-        'Edit(**/global.json)', 'Edit(**/nuget.config)', 'Edit(**/NuGet.config)', 'Edit(**/NuGet.Config)'
-    )
-    $arguments = @(
-        '-p'
-        '--model', $Model
-        '--max-turns', "$MaxTurns"
-        '--permission-mode', 'dontAsk'
-        '--tools', $tools
-        '--allowedTools') + $allowed + @('--disallowedTools') + $denied + @(
-        '--output-format', 'json'
-        '--no-session-persistence'
-        '--disable-slash-commands'
-    )
-
+    # Soft limits for the CLI; the sandbox, the script's diff check and the rebuild are the
+    # authority. Edit rules cover Write.
     Write-Host "Running Claude Code ($Model, at most $MaxTurns turns)."
-    $output = Get-Content -LiteralPath $promptPath -Raw | & claude @arguments
-    $exitCode = $LASTEXITCODE
-    $resultPath = Join-Path $OutputDirectory 'claude-result.json'
-    $output | Set-Content -LiteralPath $resultPath
+    $result = Invoke-FactoryClaude -Prompt $prompt -Model $Model -MaxTurns $MaxTurns `
+        -Tool 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash' `
+        -AllowedTool 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(dotnet build *)' `
+        -DisallowedTool (@('Bash(git *)', 'Bash(gh *)', 'WebFetch', 'WebSearch', 'mcp__*') + @(Get-RepairEditDenyRule)) `
+        -TimeoutMinutes $TimeoutMinutes `
+        -ResultPath (Join-Path $OutputDirectory 'claude-result.json')
+    Stop-FactorySandboxProcess
 
-    $result = $null
-    try { $result = ($output -join "`n") | ConvertFrom-Json } catch { $result = $null }
-    if ($null -eq $result) {
-        throw "Claude Code exited with code $exitCode and printed no JSON result. See $resultPath."
+    Write-ActionSummary "## Build repair (Claude)`n`nTurns: $($result.Turns). Result: $($result.Subtype).`n`n$($result.Summary)"
+    if (-not $result.Completed) {
+        throw "Claude Code did not finish the repair ($($result.Subtype)): $($result.Summary)"
     }
-
-    $summary = "$($result.result)"
-    Write-ActionSummary "## Build repair (Claude)`n`nTurns: $($result.num_turns). Result: $($result.subtype).`n`n$summary"
-    if ($exitCode -ne 0 -or $result.is_error -or $result.subtype -ne 'success') {
-        throw "Claude Code did not finish the repair (exit $exitCode, subtype '$($result.subtype)', is_error $($result.is_error)): $summary"
-    }
-    Write-Host $summary
+    Write-Host $result.Summary
 }
 finally {
     Pop-Location

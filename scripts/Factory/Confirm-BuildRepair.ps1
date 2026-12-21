@@ -11,9 +11,9 @@
     Check (default):
     - HEAD, the staged bump and the git metadata must be as they were before Claude ran;
     - the diff from the staged bump to the working tree (Claude's changes only, new files
-      included) must be non-empty and pass Get-RepairDiffViolation: code under src/, tests/ and
-      scripts/ only, no Payload, editorconfig, MSBuild or Factory script change, no inline
-      suppression, no deleted, binary or linked file;
+      included) must be non-empty and pass Get-RepairDiffViolation: C# source under src/, tests/
+      and scripts/ only, no Payload, editorconfig, MSBuild or Factory script change, no inline
+      suppression or file-based app directive, no deleted, binary or linked file;
     - it then removes every git-ignored file (bin/, obj/, *.user, ...), so the rebuild sees only
       what the diff showed.
     It writes repair.diff to -OutputDirectory and fails with every violation listed.
@@ -39,8 +39,14 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Actions.ps1')
+. (Join-Path $PSScriptRoot 'Sandbox.ps1')
 . (Join-Path $PSScriptRoot 'BuildRepair.ps1')
 Import-Module (Join-Path $PSScriptRoot 'Factory.psm1') -Force
+Enable-FactoryGitIsolation
+
+# Nothing the sandbox user started (Claude, its builds, the sandboxed rebuild) may change the
+# checkout after this check has looked at it.
+Stop-FactorySandboxProcess
 
 $state = Get-Content -LiteralPath (Join-Path $StateDirectory 'state.json') -Raw | ConvertFrom-Json
 $claudeSummary = ''
@@ -90,9 +96,8 @@ if (-not $Commit) {
 $messageFile = [System.IO.Path]::GetTempFileName()
 try {
     New-BuildRepairCommit -BuildError @($state.errors) | Set-Content -LiteralPath $messageFile -NoNewline
-    Invoke-Native git add -- @paths | Out-Null
-    git -c "user.name=$AuthorName" -c "user.email=$AuthorEmail" commit --file $messageFile --only -- @paths | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "git commit failed with exit code $LASTEXITCODE." }
+    Invoke-Native git add '--' @paths | Out-Null
+    Invoke-Native git -c "user.name=$AuthorName" -c "user.email=$AuthorEmail" commit --quiet --file $messageFile --only '--' @paths | Out-Null
 }
 finally {
     Remove-Item -LiteralPath $messageFile -Force -ErrorAction SilentlyContinue

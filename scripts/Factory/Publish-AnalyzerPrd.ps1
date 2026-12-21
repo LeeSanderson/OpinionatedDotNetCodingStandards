@@ -19,7 +19,9 @@
     it), branch, ticket_count (per-rule Tickets). prd_number and branch are empty on a dry run.
 
     Dry run: writes prd-body.md, ticket-<RuleId>.md, ticket-update-rule-reference.md,
-    commit-message.txt, changes.diff and bump.json to -ArtifactDirectory.
+    commit-message.txt, changes.diff and bump.json to -ArtifactDirectory. changes.diff runs from
+    -DiffBase (the commit the job checked out), so it holds a build repair commit as well as the
+    staged bump; the implement and open-pr dry runs replay it with Import-SetupDiff.
 
     -Local is for a maintainer running /update-nuget-packages: git and `gh` use the caller's own
     credentials and login instead of FACTORY_TOKEN, and the commit uses the caller's git identity.
@@ -36,6 +38,9 @@ param(
     [string] $AuthorEmail = 'opinionated-factory@users.noreply.github.com',
 
     [string] $ArtifactDirectory = (Join-Path ([System.IO.Path]::GetTempPath()) 'factory-artifacts'),
+
+    # Dry run: the commit changes.diff starts from (the workflow passes github.sha).
+    [string] $DiffBase = 'HEAD',
 
     # Use the caller's own git credentials, gh login and git identity (a local run).
     [switch] $Local,
@@ -96,7 +101,7 @@ try {
         & $write 'ticket-update-rule-reference.md' (New-RuleReferenceTicket -Prd '#<PRD>' -Blocker $blockers).Body
         $commit = New-AnalyzerSetupCommit -Prd '<PRD>' -Analyzer $analyzers -Other $others -Date $date
         & $write 'commit-message.txt' $commit.CommitMessage
-        Invoke-Native git diff --cached | Set-Content -LiteralPath (Join-Path $ArtifactDirectory 'changes.diff')
+        & $write 'changes.diff' (Get-SetupDiff -Base $DiffBase)
         Copy-Item -LiteralPath $BumpPath -Destination (Join-Path $ArtifactDirectory 'bump.json')
 
         $ticketList = (@($tickets | ForEach-Object { "- Test $($_.RuleId) ($($_.Title)) -> ``$($_.TargetFile)``" }) + '- Update rule reference') -join "`n"
