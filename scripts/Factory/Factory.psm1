@@ -1394,6 +1394,347 @@ function Read-RuleTicket {
     Read-HiddenComment -Body $Body -Name 'factory-rule'
 }
 
+#region Implement (#63)
+# The implement job's pure logic: picking the next Ticket, the Ticket diff allow-list, counting
+# Rule docs, the PRD branch name, the prompt and the commit message. This region exports its own
+# functions, so sibling regions never edit the same Export-ModuleMember line.
+
+function Select-NextTicket {
+    <#
+    .SYNOPSIS
+    Picks the lowest-numbered open Ticket that has no open blockers.
+
+    .DESCRIPTION
+    -Ticket takes the PRD's sub-issues (number, state) as the REST API returns them, each with a
+    blocked_by list of issues (number, state). A missing blocked_by list means no blockers.
+    -Exclude lists Tickets already tried in this run, so a failed Ticket is not picked again.
+    Returns nothing when no Ticket can be started.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Ticket,
+
+        [int[]] $Exclude = @()
+    )
+
+    $Ticket |
+        Where-Object { $_.state -ieq 'open' -and $Exclude -notcontains [int]$_.number } |
+        Where-Object { -not (@(Get-OptionalProperty $_ 'blocked_by') | Where-Object { $_ -and $_.state -ieq 'open' }) } |
+        Sort-Object -Property { [int]$_.number } |
+        Select-Object -First 1
+}
+
+$script:UntestableRulesPath = 'tests/Opinionated.DotNet.CodingStandards.Tests/UntestableRules.cs'
+
+function Get-DisallowedTicketChange {
+    <#
+    .SYNOPSIS
+    Returns the changed files a Ticket's diff must not contain.
+
+    .DESCRIPTION
+    A Ticket may change only its target test file (which it creates when the Ticket asks for a new
+    split file) and the untestable rules catalog. -Rule is the Ticket's factory-rule metadata
+    (Read-RuleTicket). Paths are repo-relative; either separator works. The comparison is
+    case-sensitive, as on the Linux runner.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [string[]] $Path,
+
+        [Parameter(Mandatory)]
+        [object] $Rule
+    )
+
+    $allowed = @(($Rule.targetFile -replace '\\', '/'), $script:UntestableRulesPath)
+    foreach ($candidate in $Path) {
+        if ($allowed -cnotcontains ($candidate -replace '\\', '/')) {
+            $candidate
+        }
+    }
+}
+
+function Measure-RuleDoc {
+    <#
+    .SYNOPSIS
+    Counts the Rule docs for one rule ID; a Ticket passes only with exactly one.
+
+    .DESCRIPTION
+    Uses Find-RuleDoc over the test sources under -Root. Returns RuleId, Count, Passed (Count is
+    1), Untestable (the one Rule doc is class-level), MethodName (the test method to filter on;
+    empty when untestable or not passed) and Path (relative to Root; empty when not passed).
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Root,
+
+        [Parameter(Mandatory)]
+        [string] $RuleId
+    )
+
+    $docs = @(Find-RuleDoc -Root $Root | Where-Object { $_.RuleId -ieq $RuleId })
+    $single = if ($docs.Count -eq 1) { $docs[0] } else { $null }
+
+    [pscustomobject]@{
+        RuleId     = $RuleId
+        Count      = $docs.Count
+        Passed     = $null -ne $single
+        Untestable = $null -ne $single -and -not $single.MethodName
+        MethodName = if ($single) { $single.MethodName } else { '' }
+        Path       = if ($single) { $single.Path } else { '' }
+    }
+}
+
+function Get-PrdBranch {
+    <#
+    .SYNOPSIS
+    Returns an Analyzer bump PRD's branch, feat/<PRD>-update-packages-YYYY-MM-DD, from its title.
+
+    .DESCRIPTION
+    Used by resume_prd, which knows only the PRD number. Throws when the title is not a Factory
+    PRD title (`Update packages YYYY-MM-DD`).
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [int] $Number,
+
+        [Parameter(Mandatory)]
+        [string] $Title
+    )
+
+    if ($Title -notmatch $script:FactoryTitlePattern) {
+        throw "#$Number is not a Factory PRD: its title '$Title' is not 'Update packages YYYY-MM-DD'."
+    }
+    "feat/$Number-update-packages-$($Title.Substring('Update packages '.Length))"
+}
+
+function New-TicketPrompt {
+    <#
+    .SYNOPSIS
+    Fills the implement-ticket prompt template for one rule Ticket.
+
+    .DESCRIPTION
+    -Template is the text of scripts/Factory/prompts/implement-ticket.md. -Body is the Ticket
+    body written by New-RuleTicket; its factory-rule metadata gives the rule ID and target file,
+    and the hidden comment itself is left out of the prompt. Throws when the body has no
+    factory-rule metadata.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Template,
+
+        [Parameter(Mandatory)]
+        [int] $Number,
+
+        [Parameter(Mandatory)]
+        [string] $Body
+    )
+
+    $rule = Read-RuleTicket -Body $Body
+    $visibleBody = [regex]::Replace($Body, '<!-- factory-rule: .+? -->', '', 'Singleline').Trim()
+
+    Format-Template -Template $Template -Value @{
+        TICKET          = $Number
+        RULE_ID         = $rule.ruleId
+        TARGET_FILE     = $rule.targetFile
+        NEW_FILE_NOTE   = if ($rule.isNewFile) { " (it does not exist yet: create it as ``public class $($rule.className)`` in namespace ``$($rule.namespace)``, with the same constructor and base class as its sibling files)" } else { '' }
+        UNTESTABLE_FILE = $script:UntestableRulesPath
+        TICKET_BODY     = $visibleBody -replace "`r`n", "`n"
+    }
+}
+
+$script:ClaudeCoAuthor = 'Co-Authored-By: Claude <noreply@anthropic.com>'
+
+function New-TicketCommitMessage {
+    <#
+    .SYNOPSIS
+    Builds the commit message for a Ticket that passed its checks.
+
+    .DESCRIPTION
+    A rule Ticket's commit holds Claude's edits, so it ends with a Claude co-author line. The
+    `Update rule reference` Ticket (-RuleReference) is done by script alone and has none. Every
+    message ends its first line with (#<Ticket>).
+    #>
+    [CmdletBinding(DefaultParameterSetName = 'Rule')]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory, ParameterSetName = 'Rule')]
+        [object] $Rule,
+
+        [Parameter(Mandatory)]
+        [int] $Number,
+
+        [Parameter(ParameterSetName = 'Rule')]
+        [switch] $Untestable,
+
+        [Parameter(Mandatory, ParameterSetName = 'RuleReference')]
+        [switch] $RuleReference
+    )
+
+    if ($RuleReference) {
+        return "Update rule reference (#$Number)"
+    }
+
+    $subject = if ($Untestable) { "Declare $($Rule.ruleId) untestable (#$Number)" } else { "Test $($Rule.ruleId) ($($Rule.title)) (#$Number)" }
+    "$subject`n`n$script:ClaudeCoAuthor"
+}
+
+function New-TicketFailureComment {
+    <#
+    .SYNOPSIS
+    Builds the comment left on a Ticket that failed its checks.
+
+    .DESCRIPTION
+    Names the check that failed and why, quotes Claude's final summary (or says there was none)
+    and links the run. The Ticket stays open for resume_prd.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Check,
+
+        [Parameter(Mandatory)]
+        [string] $Detail,
+
+        [AllowEmptyString()]
+        [string] $Summary = '',
+
+        [AllowEmptyString()]
+        [string] $RunUrl = ''
+    )
+
+    $quoted = if ([string]::IsNullOrWhiteSpace($Summary)) {
+        '_Claude left no summary._'
+    }
+    else {
+        (($Summary.Trim() -replace "`r`n", "`n") -split "`n" | ForEach-Object { "> $_" }) -join "`n"
+    }
+    $run = if ($RunUrl) { " in [this run]($RunUrl)" } else { '' }
+
+    @(
+        "The Factory could not finish this Ticket$run. The **$Check** check failed:"
+        ''
+        $Detail
+        ''
+        "The working tree was reset, so none of Claude's edits were kept. Claude's summary:"
+        ''
+        $quoted
+        ''
+        'The Ticket stays open. Fix it by hand, or dispatch the Factory with `resume_prd` set to the PRD number to try again.'
+    ) -join "`n"
+}
+
+function ConvertFrom-ClaudeResult {
+    <#
+    .SYNOPSIS
+    Reads the JSON result of `claude -p --output-format json`. Shared by every Claude step.
+
+    .DESCRIPTION
+    Returns Completed (exit code 0, subtype success and is_error false), Subtype ('no_result'
+    when the output is not a result object), Summary (Claude's final text, or a reason the run
+    stopped), Turns, CostUsd and DeniedTools ('<tool>: <command or url>'). Exit code 124 is
+    timeout(1)'s, used for the per-run time limit. Claude's own report never decides whether
+    work is done; scripts check that.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string] $Text,
+
+        [Parameter(Mandatory)]
+        [int] $ExitCode
+    )
+
+    $json = $null
+    try {
+        $json = $Text | ConvertFrom-Json -ErrorAction Stop
+    }
+    catch {
+        $json = $null
+    }
+
+    if ($null -eq $json -or (Get-OptionalProperty $json 'type') -ne 'result') {
+        $tail = (@(($Text -replace "`r`n", "`n").Trim() -split "`n") | Select-Object -Last 20) -join "`n"
+        $reason = if ($ExitCode -eq 124) { 'Claude was stopped at the per-run time limit' } else { "Claude Code produced no result (exit code $ExitCode)" }
+        return [pscustomobject]@{
+            Completed   = $false
+            Subtype     = 'no_result'
+            Summary     = if ($tail) { "${reason}:`n$tail" } else { "$reason." }
+            Turns       = 0
+            CostUsd     = 0
+            DeniedTools = @()
+        }
+    }
+
+    $subtype = [string](Get-OptionalProperty $json 'subtype')
+    $isError = [bool](Get-OptionalProperty $json 'is_error')
+    $summary = [string](Get-OptionalProperty $json 'result')
+    if ($subtype -eq 'error_max_turns') {
+        $summary = "Claude stopped at the turn limit after $(Get-OptionalProperty $json 'num_turns') turns.`n$summary".Trim()
+    }
+
+    $denied = @(foreach ($denial in @(Get-OptionalProperty $json 'permission_denials')) {
+            $toolInput = Get-OptionalProperty $denial 'tool_input'
+            $detail = @(Get-OptionalProperty $toolInput 'command') + @(Get-OptionalProperty $toolInput 'url') + @(Get-OptionalProperty $toolInput 'file_path') | Select-Object -First 1
+            "$($denial.tool_name): $detail"
+        })
+
+    [pscustomobject]@{
+        Completed   = $ExitCode -eq 0 -and $subtype -eq 'success' -and -not $isError
+        Subtype     = $subtype
+        Summary     = $summary
+        Turns       = [int](Get-OptionalProperty $json 'num_turns')
+        CostUsd     = [double](Get-OptionalProperty $json 'total_cost_usd')
+        DeniedTools = $denied
+    }
+}
+
+function ConvertFrom-GitStatus {
+    <#
+    .SYNOPSIS
+    Lists the changed paths in `git status --porcelain=v1 -z --untracked-files=all` output.
+
+    .DESCRIPTION
+    Includes untracked files, and both sides of a rename, so a diff allow-list sees every path a
+    change touches. Paths are repo-relative with forward slashes.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string] $Text
+    )
+
+    $entries = @($Text -split "`0" | Where-Object { $_ })
+    for ($i = 0; $i -lt $entries.Count; $i++) {
+        $entry = $entries[$i]
+        $entry.Substring(3)
+        # A rename or copy is followed by its source path as a separate entry.
+        if ($entry[0] -in 'R', 'C' -or $entry[1] -in 'R', 'C') {
+            $i++
+            $entries[$i]
+        }
+    }
+}
+
+Export-ModuleMember -Function Select-NextTicket, Get-DisallowedTicketChange, Measure-RuleDoc, Get-PrdBranch, New-TicketPrompt, New-TicketCommitMessage, New-TicketFailureComment, ConvertFrom-ClaudeResult, ConvertFrom-GitStatus
+#endregion Implement (#63)
+
 $script:RuleReferenceTicketTemplate = @'
 ## Parent
 

@@ -13,13 +13,12 @@
     -OutputDirectory/<analyzer>/, outside the checkout. Claude gets only WebFetch on the mapped
     domains and may write only release-notes.md in that directory. It never sees a write token:
     the step must receive only CLAUDE_CODE_OAUTH_TOKEN, and the script refuses to run when a
-    GitHub token is in its environment.
+    GitHub token is in its environment. Claude runs through Invoke-FactoryClaude (Sandbox.ps1), as
+    the sandbox user when Initialize-FactorySandbox.ps1 has run.
 
     Each analyzer directory keeps prompt.md, claude-result.json and, when Claude found notes,
     release-notes.md.
 
-    Kept self-contained on purpose: the Claude invocation here may later share a runner with the
-    Ticket loop (#63) and build repair (#66).
 #>
 [CmdletBinding()]
 param(
@@ -43,6 +42,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Actions.ps1')
+. (Join-Path $PSScriptRoot 'Sandbox.ps1')
 Import-Module (Join-Path $PSScriptRoot 'Factory.psm1') -Force
 
 foreach ($name in 'FACTORY_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN') {
@@ -56,68 +56,29 @@ if ([string]::IsNullOrWhiteSpace($env:CLAUDE_CODE_OAUTH_TOKEN)) {
 if ([string]::IsNullOrWhiteSpace($Model)) {
     throw 'No model: set FACTORY_MODEL_RELEASE_NOTES or pass -Model.'
 }
-$claude = (Get-Command claude -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-
 $state = Get-Content -LiteralPath $StatePath -Raw | ConvertFrom-Json
 $map = Get-Content -LiteralPath $MapPath -Raw | ConvertFrom-Json
 $template = Get-Content -LiteralPath $TemplatePath -Raw
 $outputFile = 'release-notes.md'
 
-# Runs Claude in -Directory with the prompt on stdin; kills it after $TimeoutMinutes. Returns the
-# parsed JSON result, or throws with the reason.
-function Invoke-ClaudeInDirectory {
-    param([string] $Directory, [string] $Prompt, [string[]] $Domain)
+# Claude runs as the sandbox user (Initialize-FactorySandbox.ps1), which can traverse the folders
+# above -Directory and write only -Directory itself.
+function Grant-SandboxDirectory {
+    param([string] $Directory)
 
-    $info = [System.Diagnostics.ProcessStartInfo]::new($claude)
-    $info.WorkingDirectory = $Directory
-    $info.RedirectStandardInput = $true
-    $info.RedirectStandardOutput = $true
-    $info.RedirectStandardError = $true
-    $info.UseShellExecute = $false
-    $arguments = @(
-        '-p'
-        '--model', $Model
-        '--max-turns', "$MaxTurns"
-        '--permission-mode', 'dontAsk'
-        # Only these built-in tools exist: no Bash, Glob, Grep or WebSearch.
-        '--tools', 'Read,Write,Edit,WebFetch'
-        '--allowedTools') + @($Domain | ForEach-Object { "WebFetch(domain:$_)" }) + @("Edit(./$outputFile)") + @(
-        '--disallowedTools', 'Bash', 'WebSearch', 'mcp__*'
-        '--output-format', 'json'
-        '--no-session-persistence'
-        '--disable-slash-commands'
-    )
-    foreach ($argument in $arguments) { $info.ArgumentList.Add($argument) }
-
-    $process = [System.Diagnostics.Process]::Start($info)
-    $stdout = $process.StandardOutput.ReadToEndAsync()
-    $stderr = $process.StandardError.ReadToEndAsync()
-    $process.StandardInput.Write($Prompt)
-    $process.StandardInput.Close()
-
-    if (-not $process.WaitForExit([int]([timespan]::FromMinutes($TimeoutMinutes).TotalMilliseconds))) {
-        $process.Kill($true)
-        throw "Claude Code did not finish within $TimeoutMinutes minutes."
+    $user = $env:FACTORY_SANDBOX_USER
+    if ([string]::IsNullOrWhiteSpace($user)) {
+        return
     }
-    $process.WaitForExit()
-
-    $output = $stdout.Result
-    Set-Content -LiteralPath (Join-Path $Directory 'claude-result.json') -Value $output
-    if ($stderr.Result) {
-        Set-Content -LiteralPath (Join-Path $Directory 'claude-stderr.txt') -Value $stderr.Result
+    $parent = Split-Path -Parent $Directory
+    while ($parent -and $parent -ne '/') {
+        & sudo setfacl --modify "u:${user}:x" $parent
+        if ($LASTEXITCODE -ne 0) { throw "setfacl on '$parent' failed with exit code $LASTEXITCODE." }
+        $parent = Split-Path -Parent $parent
     }
-
-    $result = $null
-    try { $result = $output | ConvertFrom-Json } catch { $result = $null }
-    if ($null -eq $result) {
-        throw "Claude Code exited with code $($process.ExitCode) and printed no JSON result."
-    }
-    if ($process.ExitCode -ne 0 -or $result.is_error -or $result.subtype -ne 'success') {
-        throw "Claude Code did not finish (exit $($process.ExitCode), subtype '$($result.subtype)', is_error $($result.is_error)): $($result.result)"
-    }
-    $result
+    & sudo setfacl --modify "u:${user}:rwx" $Directory
+    if ($LASTEXITCODE -ne 0) { throw "setfacl on '$Directory' failed with exit code $LASTEXITCODE." }
 }
-
 $summary = [System.Collections.Generic.List[string]]::new()
 $summary.Add('## Release notes (Claude)')
 $summary.Add('')
@@ -134,13 +95,29 @@ foreach ($bump in @($state.analyzers) | Sort-Object -Property name) {
         $prompt = New-ReleaseNotePrompt -Template $template -Source $source -AddedRule $added -OutputFile $outputFile
         Set-Content -LiteralPath (Join-Path $directory 'prompt.md') -Value $prompt -NoNewline
 
+        Grant-SandboxDirectory -Directory (Resolve-Path -LiteralPath $directory).ProviderPath
+
         Write-Host "Running Claude Code ($Model) for $($source.Name) $($source.From) -> $($source.To); WebFetch on $($source.Domain -join ', ')."
-        $result = Invoke-ClaudeInDirectory -Directory $directory -Prompt $prompt -Domain $source.Domain
+        Push-Location -LiteralPath $directory
+        try {
+            # Only these built-in tools exist: no Bash, Glob, Grep or WebSearch. Edit rules cover Write.
+            $result = Invoke-FactoryClaude -Prompt $prompt -Model $Model -MaxTurns $MaxTurns `
+                -Tool 'Read', 'Write', 'Edit', 'WebFetch' `
+                -AllowedTool (@($source.Domain | ForEach-Object { "WebFetch(domain:$_)" }) + "Edit(./$outputFile)") `
+                -DisallowedTool 'Bash', 'WebSearch', 'mcp__*' `
+                -TimeoutMinutes $TimeoutMinutes `
+                -ResultPath (Join-Path $directory 'claude-result.json')
+        }
+        finally {
+            Pop-Location
+        }
+        if (-not $result.Completed) {
+            throw "Claude Code did not finish ($($result.Subtype)): $($result.Summary)"
+        }
 
         $count = @(Read-ReleaseNote -Path (Join-Path $directory $outputFile)).Count
-        $denials = @($result.PSObject.Properties['permission_denials'] | ForEach-Object Value | Where-Object { $_ }).Count
-        Write-Host "$($source.Name): $count notes in $($result.num_turns) turns; $denials tool calls denied."
-        $summary.Add("- $($source.Name) $($source.From) -> $($source.To): $count notes ($($result.num_turns) turns, $denials denied tool calls).")
+        Write-Host "$($source.Name): $count notes in $($result.Turns) turns; $(@($result.DeniedTools).Count) tool calls denied."
+        $summary.Add("- $($source.Name) $($source.From) -> $($source.To): $count notes ($($result.Turns) turns, $(@($result.DeniedTools).Count) denied tool calls).")
     }
     catch {
         Write-Host "::warning title=Release notes skipped::$($bump.name): $($_.Exception.Message) The changelog keeps its generated lines; release notes never block a Release."
