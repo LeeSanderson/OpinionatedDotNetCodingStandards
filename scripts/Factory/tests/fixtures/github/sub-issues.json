@@ -1,0 +1,7 @@
+[
+  { "number": 141, "title": "Test MA0251", "state": "closed", "blocked_by": [] },
+  { "number": 145, "title": "Update rule reference", "state": "open",
+    "blocked_by": [ { "number": 141, "state": "closed" }, { "number": 142, "state": "open" }, { "number": 143, "state": "open" } ] },
+  { "number": 143, "title": "Test CA2027", "state": "open", "blocked_by": [] },
+  { "number": 142, "title": "Test S9500", "state": "open", "blocked_by": [ { "number": 90, "state": "open" } ] }
+]
