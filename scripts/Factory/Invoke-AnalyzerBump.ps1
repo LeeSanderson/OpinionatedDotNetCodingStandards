@@ -49,6 +49,10 @@ if ($analyzers.Count -eq 0) {
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 Push-Location $Root
 try {
+    # The generator restores the test project itself when its assets file is missing, but that
+    # path hung in a non-interactive run, so restore first.
+    Invoke-Native dotnet restore Opinionated.DotNet.CodingStandards.slnx | Out-Host
+
     # Baseline. --check exits 1 when a file would change, which is expected to be rare but is not
     # an error here; Read-EditorConfigUpdate throws if the generator printed no blocks at all.
     Write-Host 'Recording the stale rules before the bump...'

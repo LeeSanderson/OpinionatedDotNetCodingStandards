@@ -214,7 +214,8 @@ function ConvertFrom-ForcePackage {
 $script:PackageTagPattern = '(?is)<(?:PackageReference|PackageVersion)\b[^>]*>'
 $script:IncludePattern = '(?i)\bInclude\s*=\s*"(?<name>[^"]*)"'
 $script:VersionPattern = '(?i)\bVersion\s*=\s*"(?<version>[^"]*)"'
-$script:ExcludedFolders = @('bin', 'obj', '.git', 'node_modules', 'TestResults')
+# 'fixtures' holds the Pester tests' sample projects, whose references are not real ones.
+$script:ExcludedFolders = @('bin', 'obj', '.git', 'node_modules', 'TestResults', 'fixtures')
 
 function Find-VersionReference {
     <#

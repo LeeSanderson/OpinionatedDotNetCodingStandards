@@ -46,6 +46,13 @@ Describe 'Version references' {
             $found[0].Version | Should -Be '5.13.0'
         }
 
+        It 'ignores test fixtures, which hold sample projects rather than real references' {
+            $fixture = New-Item -ItemType Directory -Path (Join-Path $root 'scripts' 'Factory' 'tests' 'fixtures' 'repo') -Force
+            Set-Content -Path (Join-Path $fixture 'Directory.Packages.props') -Value '<Project><ItemGroup><PackageReference Include="Meziantou.Analyzer" version="3.0.357" /></ItemGroup></Project>'
+
+            @(Find-VersionReference -Name 'Meziantou.Analyzer' -Root $root).Count | Should -Be 1
+        }
+
         It 'returns every reference when a package is referenced more than once' {
             @(Find-VersionReference -Name 'Shared.Package' -Root $root).Count | Should -Be 2
         }
