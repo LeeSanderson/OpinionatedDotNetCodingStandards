@@ -68,10 +68,11 @@ dotnet ./scripts/CheckImportPathCasing.cs
 ```
 
 Both generators are idempotent, so regenerating and diffing is the reliable freshness check —
-that is exactly what CI asserts. `GenerateRuleReference.cs` has no check mode (it ignores any
-arguments and always rewrites). `UpdateAnalyzerEditorConfigs.cs` does accept `--check`, but on a
-Windows checkout with `core.autocrlf=true` it reports drift unconditionally: it compares its
-LF output against the CRLF file in the working tree. Prefer the regenerate-and-diff form above.
+that is exactly what CI asserts. `GenerateRuleReference.cs --check` compares without writing and
+exits 1 when `docs/rule-reference.md` is stale (it ignores CRLF vs LF); `New-ReleaseTag.ps1`
+uses it. `UpdateAnalyzerEditorConfigs.cs` also accepts `--check`, but on a Windows checkout with
+`core.autocrlf=true` it reports drift unconditionally: it compares its LF output against the CRLF
+file in the working tree. Prefer the regenerate-and-diff form above for the editorconfigs.
 
 ---
 

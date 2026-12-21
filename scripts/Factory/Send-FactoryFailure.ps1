@@ -18,7 +18,10 @@ param(
     [string] $JobsPath,
 
     [Parameter(Mandatory)]
-    [string] $Assignee
+    [string] $Assignee,
+
+    # Extra paragraph from the failing job, e.g. await-publish's note that the tag already exists.
+    [string] $Note
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,6 +30,9 @@ Import-Module (Join-Path $PSScriptRoot 'Factory.psm1') -Force
 
 $jobs = @((Get-Content -LiteralPath $JobsPath -Raw | ConvertFrom-Json).jobs)
 $comment = New-FailureComment -Job $jobs -RunUrl (Get-RunUrl)
+if (-not [string]::IsNullOrWhiteSpace($Note)) {
+    $comment += "`n`n$Note"
+}
 Write-ActionSummary "## Factory failure`n`n$comment"
 
 if ([string]::IsNullOrWhiteSpace($Number)) {
