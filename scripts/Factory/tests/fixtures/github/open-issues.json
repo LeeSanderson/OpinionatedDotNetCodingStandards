@@ -1,0 +1,6 @@
+[
+  { "number": 59, "title": "Factory: update NuGet packages workflow", "labels": [ { "name": "prd" }, { "name": "ready-for-agent" } ] },
+  { "number": 70, "title": "Outdated NuGet packages detected", "labels": [ { "name": "dependencies" } ] },
+  { "number": 71, "title": "Update packages 2026-12-14", "labels": [ { "name": "ready-for-agent" } ] },
+  { "number": 72, "title": "Update packages 2026-12-21", "labels": [ { "name": "prd" } ] }
+]

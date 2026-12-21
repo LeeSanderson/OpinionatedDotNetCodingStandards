@@ -81,6 +81,9 @@ If **any** of those conditions is false, run the full suite (`dotnet test`) befo
   - `UntestableRules.cs` holds class-level `[RuleDoc]` entries for rules that cannot be
     triggered by the single-project build harness.
 - `scripts/` — the dependency-sync check (run as a `dotnet` file-based app).
+  - `scripts/Factory/` — the **Factory** behind `.github/workflows/update-nuget-packages.yml`.
+    Pure logic lives in `Factory.psm1` and is tested with Pester (`tests/`, with fixtures). Thin
+    scripts wrap it with `gh`, `git` and `dotnet`. `Actions.ps1` holds their shared helpers.
 - The solution **dogfoods itself** via `Directory.Build.props`/`.targets`, which import
   the package's own props/targets.
 

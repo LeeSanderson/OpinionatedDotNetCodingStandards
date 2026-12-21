@@ -1,0 +1,21 @@
+{
+  "merged": { "state": "MERGED", "mergeStateStatus": "UNKNOWN", "statusCheckRollup": [
+    { "__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS" } ] },
+  "closed": { "state": "CLOSED", "mergeStateStatus": "CLEAN", "statusCheckRollup": [] },
+  "running": { "state": "OPEN", "mergeStateStatus": "BLOCKED", "statusCheckRollup": [
+    { "__typename": "CheckRun", "name": "build", "status": "IN_PROGRESS", "conclusion": "" },
+    { "__typename": "CheckRun", "name": "build (ubuntu)", "status": "COMPLETED", "conclusion": "SUCCESS" } ] },
+  "failed": { "state": "OPEN", "mergeStateStatus": "BLOCKED", "statusCheckRollup": [
+    { "__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "FAILURE" },
+    { "__typename": "CheckRun", "name": "build (ubuntu)", "status": "IN_PROGRESS", "conclusion": "" } ] },
+  "statusError": { "state": "OPEN", "mergeStateStatus": "BLOCKED", "statusCheckRollup": [
+    { "__typename": "StatusContext", "context": "license/cla", "state": "ERROR" } ] },
+  "skipped": { "state": "OPEN", "mergeStateStatus": "CLEAN", "statusCheckRollup": [
+    { "__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS" },
+    { "__typename": "CheckRun", "name": "optional", "status": "COMPLETED", "conclusion": "SKIPPED" } ] },
+  "behindDone": { "state": "OPEN", "mergeStateStatus": "BEHIND", "statusCheckRollup": [
+    { "__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS" } ] },
+  "behindRunning": { "state": "OPEN", "mergeStateStatus": "BEHIND", "statusCheckRollup": [
+    { "__typename": "CheckRun", "name": "build", "status": "QUEUED", "conclusion": "" } ] },
+  "dirty": { "state": "OPEN", "mergeStateStatus": "DIRTY", "statusCheckRollup": [] }
+}
