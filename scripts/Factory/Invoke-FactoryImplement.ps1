@@ -51,7 +51,7 @@ param(
 
     [string] $Root = '.',
 
-    [string] $Model = $env:FACTORY_TICKET_MODEL,
+    [string] $Model = $env:FACTORY_MODEL_TICKET,
 
     [int] $MaxTurns = 80,
 
@@ -84,7 +84,7 @@ if (-not $fromGitHub -and -not $DryRun) {
     throw '-TicketDirectory is for dry runs only.'
 }
 if ([string]::IsNullOrWhiteSpace($Model)) {
-    throw 'No model: pass -Model or set FACTORY_TICKET_MODEL.'
+    throw 'No model: pass -Model or set FACTORY_MODEL_TICKET.'
 }
 
 Set-ActionOutput -Name 'prd_number' -Value $(if ($fromGitHub) { "$Prd" } else { '' })
@@ -106,10 +106,14 @@ $ticketAllowedTools = @(
     'WebFetch(domain:learn.microsoft.com)', 'WebFetch(domain:rules.sonarsource.com)'
 )
 
+# A simple function using $args, so git options such as -c or -z are never bound as PowerShell
+# parameters. Hooks never run: the working tree was written by untrusted code.
 function Invoke-Git {
-    param([Parameter(ValueFromRemainingArguments)] [string[]] $Arguments)
-    # Hooks never run: the working tree was written by untrusted code.
-    Invoke-Native git -c core.hooksPath=/dev/null @Arguments
+    $output = & git -c core.hooksPath=/dev/null @args
+    if ($LASTEXITCODE -ne 0) {
+        throw "'git $($args -join ' ')' failed with exit code $LASTEXITCODE."
+    }
+    $output
 }
 
 function Get-ChangedPath {
@@ -236,7 +240,7 @@ function Invoke-RuleTicket {
     $fail = { param($Name, $Detail) $checks.Add([pscustomobject]@{ Name = $Name; Passed = $false; Detail = $Detail }) }
     $pass = { param($Name, $Detail) $checks.Add([pscustomobject]@{ Name = $Name; Passed = $true; Detail = $Detail }) }
 
-    $changed = Get-ChangedPath
+    $changed = @(Get-ChangedPath)
     $disallowed = @(Get-DisallowedTicketChange -Path $changed -Rule $rule)
     $doc = $null
     if ($changed.Count -eq 0) {

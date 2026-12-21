@@ -41,13 +41,22 @@ if ([string]::IsNullOrWhiteSpace($Workspace)) {
 $Workspace = (Resolve-Path -LiteralPath $Workspace).ProviderPath
 $runner = (Invoke-Native id -un).Trim()
 
+# Uses $args, so sudo's own options (-n, -u, -H) are never bound as PowerShell parameters.
+function Invoke-Sudo {
+    $output = & sudo @args
+    if ($LASTEXITCODE -ne 0) {
+        throw "'sudo $($args -join ' ')' failed with exit code $LASTEXITCODE."
+    }
+    $output
+}
+
 if (-not (Get-Command setfacl -ErrorAction SilentlyContinue)) {
-    Invoke-Native sudo apt-get install --yes --no-install-recommends acl | Out-Null
+    Invoke-Sudo apt-get install --yes --no-install-recommends acl | Out-Null
 }
 
 & id -u $User *> $null
 if ($LASTEXITCODE -ne 0) {
-    Invoke-Native sudo useradd --create-home --shell /usr/sbin/nologin $User | Out-Null
+    Invoke-Sudo useradd --create-home --shell /usr/sbin/nologin $User | Out-Null
 }
 
 # Traverse (not list) every folder above the checkout, and above the .NET SDK when it lives in
@@ -56,7 +65,7 @@ $traverse = {
     param([string] $Path)
     $parent = Split-Path -Parent $Path
     while ($parent -and $parent -ne '/') {
-        Invoke-Native sudo setfacl --modify "u:${User}:x" $parent | Out-Null
+        Invoke-Sudo setfacl --modify "u:${User}:x" $parent | Out-Null
         $parent = Split-Path -Parent $parent
     }
 }
@@ -65,26 +74,26 @@ $traverse = {
 # Read and write the checkout, and let both users keep full access to whatever the other one
 # creates later (default ACLs). .git stays read-only for the sandbox: hooks and config there run
 # as the runner user, which holds FACTORY_TOKEN.
-Invoke-Native sudo setfacl --recursive --modify "u:${User}:rwX,d:u:${User}:rwX,u:${runner}:rwX,d:u:${runner}:rwX" $Workspace | Out-Null
-Invoke-Native sudo setfacl --recursive --modify "u:${User}:rX,d:u:${User}:rX" (Join-Path $Workspace '.git') | Out-Null
+Invoke-Sudo setfacl --recursive --modify "u:${User}:rwX,d:u:${User}:rwX,u:${runner}:rwX,d:u:${runner}:rwX" $Workspace | Out-Null
+Invoke-Sudo setfacl --recursive --modify "u:${User}:rX,d:u:${User}:rX" (Join-Path $Workspace '.git') | Out-Null
 
 if ($env:DOTNET_ROOT -and (Test-Path -LiteralPath $env:DOTNET_ROOT) -and $env:DOTNET_ROOT.StartsWith($HOME)) {
     & $traverse $env:DOTNET_ROOT
-    Invoke-Native sudo setfacl --recursive --modify "u:${User}:rX" $env:DOTNET_ROOT | Out-Null
+    Invoke-Sudo setfacl --recursive --modify "u:${User}:rX" $env:DOTNET_ROOT | Out-Null
 }
 
 # Build output under the checkout is the sandbox's business; Microsoft.Build.Tasks.Git would
 # otherwise refuse a repository owned by another user.
-Invoke-Native sudo -n -H -u $User git config --global --add safe.directory '*' | Out-Null
+Invoke-Sudo -n -H -u $User git config --global --add safe.directory '*' | Out-Null
 
 if ($ClaudeCodeVersion) {
     if ($ClaudeCodeVersion -notmatch '^\d+\.\d+\.\d+$') {
         throw "Pin an exact Claude Code version, not '$ClaudeCodeVersion'."
     }
-    Invoke-Native sudo install --directory --owner $runner $ClaudeCodePrefix | Out-Null
+    Invoke-Sudo install --directory --owner $runner $ClaudeCodePrefix | Out-Null
     Invoke-Native npm install --global --prefix $ClaudeCodePrefix --include=optional "@anthropic-ai/claude-code@$ClaudeCodeVersion" | Out-Null
     $bin = Join-Path $ClaudeCodePrefix 'bin'
-    $installed = (Invoke-Native sudo -n -H -u $User /usr/bin/env "PATH=${bin}:$env:PATH" DISABLE_AUTOUPDATER=1 claude --version | Select-Object -First 1).Trim()
+    $installed = (Invoke-Sudo -n -H -u $User /usr/bin/env "PATH=${bin}:$env:PATH" DISABLE_AUTOUPDATER=1 claude --version | Select-Object -First 1).Trim()
     if (-not $installed.StartsWith($ClaudeCodeVersion)) {
         throw "Expected Claude Code $ClaudeCodeVersion, but the sandbox user runs '$installed'."
     }
