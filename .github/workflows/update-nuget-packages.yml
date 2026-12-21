@@ -6,17 +6,22 @@
 # Factory.psm1, covered by Pester in CI).
 #
 #   Lightweight bump: detect -> open-pr -> await-merge
-#   Analyzer bump:    detect -> prepare -> implement -> open-pr -> await-merge -> release -> await-publish
-#   Resumed (resume_prd): implement -> open-pr -> await-merge -> release -> await-publish
+#   Analyzer bump:    detect -> prepare -> implement -> open-pr -> await-merge -> release-check -> release -> await-publish
+#   Resumed (resume_prd): implement -> open-pr -> await-merge -> release-check -> release -> await-publish
 #
 # Credentials: checkout never persists a credential. GITHUB_TOKEN gets read-only permissions per job.
 # Every write to GitHub (push, PR, merge, comment) uses FACTORY_TOKEN, because events caused by
 # GITHUB_TOKEN don't trigger other workflows: CI would never report the required `build` check. A dry
 # run never receives FACTORY_TOKEN at all.
 #
+# Claude, and every build or test of code Claude wrote, runs as a separate sandbox user
+# (Initialize-FactorySandbox.ps1) that can't read FACTORY_TOKEN from this runner's processes. A job
+# that runs repo code as the runner user before a FACTORY_TOKEN step is split in two (release-check,
+# release).
+#
 # On failure, notify-failure comments on the PR (or, for an Analyzer bump, the PRD) with the failing
-# job and step and assigns the repo owner. The Factory never retries, force-merges or edits branch
-# protection.
+# job and step and assigns the repo owner; a failure before either exists opens a tracking issue
+# instead. The Factory never retries, force-merges or edits branch protection.
 name: "Factory: update NuGet packages"
 
 on:
@@ -570,15 +575,16 @@ jobs:
           PR_NUMBER: ${{ needs.open-pr.outputs.pr_number }}
         run: ./scripts/Factory/Wait-FactoryMerge.ps1 -PullRequest $env:PR_NUMBER -TimeoutMinutes 180
 
-  # Analyzer bump only (a Lightweight bump has no PRD and no changelog version): tag the patch
-  # Release on main with the release-tag script. -SkipTests skips only its full test suite, which
-  # CI already ran on the merged PR; dependency sync, Rule reference, import casing and the
-  # changelog heading are still checked, and a failed check fails the job before any tag exists.
-  # The tag is pushed with FACTORY_TOKEN so that release.yml triggers. Never -Force, never a retry.
+  # Analyzer bump only (a Lightweight bump has no PRD and no changelog version): run the
+  # release-tag script's checks on main. -SkipTests skips only its full test suite, which CI already
+  # ran on the merged PR; dependency sync, Rule reference, import casing and the changelog heading
+  # are checked, and a failed check fails the run before any tag exists. The checks build and run
+  # repo code that Claude helped write (the Rule reference check loads the test assembly), so they
+  # run in this job, which never holds FACTORY_TOKEN, on a runner the release job doesn't share.
   #
   # always(): open-pr runs under always(), so a skipped ancestor would otherwise skip this job.
-  release:
-    name: release
+  release-check:
+    name: release-check
     needs: [open-pr, await-merge]
     if: >-
       always() && needs.await-merge.result == 'success' &&
@@ -606,12 +612,43 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Run the release checks
+        id: check
+        env:
+          VERSION: ${{ needs.open-pr.outputs.version }}
+        run: ./scripts/Factory/Invoke-FactoryRelease.ps1 -Version $env:VERSION -CheckOnly
+
+  # Tags the commit release-check passed, with FACTORY_TOKEN so that release.yml triggers. It runs
+  # no repo code beyond the release-tag script, re-checks the changelog heading and fails if main
+  # moved after the checks. Never -Force, never a retry.
+  release:
+    name: release
+    needs: [open-pr, release-check]
+    if: always() && needs.release-check.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
       - name: Tag the release
         id: tag
         env:
           FACTORY_TOKEN: ${{ secrets.FACTORY_TOKEN }}
           VERSION: ${{ needs.open-pr.outputs.version }}
-        run: ./scripts/Factory/Invoke-FactoryRelease.ps1 -Version $env:VERSION
+          CHECKED_COMMIT: ${{ needs.release-check.outputs.commit }}
+        run: ./scripts/Factory/Invoke-FactoryRelease.ps1 -Version $env:VERSION -CheckedCommit $env:CHECKED_COMMIT
 
   # Watches the release.yml run the tag push started; succeeds only when it publishes. On failure
   # its failure_note (the tag already exists, the failing release.yml step and a link) is added
@@ -646,7 +683,7 @@ jobs:
 
   notify-failure:
     name: notify-failure
-    needs: [detect, prepare, implement, open-pr, await-merge, release, await-publish]
+    needs: [detect, prepare, implement, open-pr, await-merge, release-check, release, await-publish]
     if: failure() && inputs.dry_run != true
     runs-on: ubuntu-latest
     timeout-minutes: 10

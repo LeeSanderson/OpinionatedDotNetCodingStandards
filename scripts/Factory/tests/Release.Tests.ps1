@@ -72,3 +72,34 @@ Describe 'New-PublishFailureNote' {
             ) -join "`n")
     }
 }
+
+Describe 'Invoke-FactoryRelease.ps1' {
+    BeforeEach {
+        $savedToken = $env:FACTORY_TOKEN
+        $repository = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $repository | Out-Null
+        Push-Location $repository
+        git init --quiet
+        git -c user.name=T -c user.email=t@example.com commit --quiet --allow-empty --message 'Release'
+        git tag v1.0.3
+        $script = Join-Path $PSScriptRoot '..' 'Invoke-FactoryRelease.ps1'
+    }
+
+    AfterEach {
+        Pop-Location
+        $env:FACTORY_TOKEN = $savedToken
+    }
+
+    # The release checks build and run repo code that Claude helped write.
+    It 'refuses to run the release checks with FACTORY_TOKEN in the environment' {
+        $env:FACTORY_TOKEN = 'factory-test-token'
+
+        { & $script -Version 'v1.0.4' -CheckOnly } | Should -Throw '*FACTORY_TOKEN*'
+    }
+
+    It 'tags only a commit the release checks passed' {
+        $env:FACTORY_TOKEN = 'factory-test-token'
+
+        { & $script -Version 'v1.0.4' } | Should -Throw '*-CheckedCommit*'
+    }
+}
