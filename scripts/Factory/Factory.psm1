@@ -563,6 +563,66 @@ function New-FailureComment {
 #region Analyzer editorconfigs
 # Reading the editorconfig generator's output and the curated analyzer editorconfigs.
 
+function Get-FailureNotificationAction {
+    <#
+    .SYNOPSIS
+    Decides how notify-failure reports a failed run: Comment on the PRD or PR (-Number), OpenIssue
+    when the run failed before either existed, or None on a dry run.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [AllowEmptyString()]
+        [string] $Number,
+
+        [switch] $DryRun
+    )
+
+    if ($DryRun) { return 'None' }
+    if ([string]::IsNullOrWhiteSpace($Number)) { return 'OpenIssue' }
+    'Comment'
+}
+
+function New-FailureIssue {
+    <#
+    .SYNOPSIS
+    Builds the tracking issue notify-failure opens when a run failed before it created a PRD or PR
+    (detect, the bump, the outdated gate, build repair): Title and Body.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Job,
+
+        [Parameter(Mandatory)]
+        [string] $RunUrl,
+
+        [string] $Note
+    )
+
+    $failed = 'failure', 'cancelled', 'timed_out'
+    $failedJob = @($Job) | Where-Object { $failed -contains (Get-OptionalProperty $_ 'conclusion') } | Select-Object -First 1
+    $title = 'Factory run failed'
+    if ($failedJob) {
+        $title += " in $($failedJob.name)"
+        $failedStep = @(Get-OptionalProperty $failedJob 'steps') |
+            Where-Object { $failed -contains (Get-OptionalProperty $_ 'conclusion') } |
+            Select-Object -First 1
+        if ($failedStep) {
+            $title += ": $($failedStep.name)"
+        }
+    }
+
+    $body = (New-FailureComment -Job $Job -RunUrl $RunUrl) +
+        "`n`nThe run failed before it created a PRD or PR, so the Factory opened this issue instead. Nothing was pushed. Close it once the cause is fixed."
+    if (-not [string]::IsNullOrWhiteSpace($Note)) {
+        $body += "`n`n$Note"
+    }
+    [pscustomobject]@{ Title = $title; Body = $body }
+}
+
 function Read-EditorConfigUpdate {
     <#
     .SYNOPSIS
@@ -2853,6 +2913,7 @@ Export-ModuleMember -Function @(
     'Get-DisallowedSetupChange'
     'Get-DisallowedTicketChange'
     'Get-FactoryReleaseTag'
+    'Get-FailureNotificationAction'
     'Get-FreshnessVerdict'
     'Get-MergeAction'
     'Get-NewlyStaleRule'
@@ -2874,6 +2935,7 @@ Export-ModuleMember -Function @(
     'New-BuildRepairPrompt'
     'New-ChangelogSection'
     'New-FailureComment'
+    'New-FailureIssue'
     'New-LightweightChange'
     'New-PublishFailureNote'
     'New-ReleaseNotePrompt'

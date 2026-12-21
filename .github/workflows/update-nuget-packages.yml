@@ -707,7 +707,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # An Analyzer bump reports on its PRD; a Lightweight bump, which has none, on its PR. A
-      # failure before the PRD exists has no number, and the script then only fails the run.
+      # failure before either exists (detect, the bump, build repair) opens a tracking issue
+      # naming the failing step instead. Every notification assigns the repo owner.
       - name: Comment and assign the owner
         env:
           GH_TOKEN: ${{ secrets.FACTORY_TOKEN }}
