@@ -1,0 +1,6 @@
+[
+  { "number": 80, "title": "Factory workflow", "headRefName": "feat/59-factory-update-nuget-packages-workflow" },
+  { "number": 81, "title": "Update packages 2026-12-14", "headRefName": "feat/update-packages-2026-12-14" },
+  { "number": 82, "title": "Update packages 2026-12-21", "headRefName": "feat/72-update-packages-2026-12-21" },
+  { "number": 83, "title": "Bump CliWrap", "headRefName": "feat/bump-cliwrap" }
+]

@@ -1,0 +1,32 @@
+{
+  "Projects": [
+    {
+      "Name": "Opinionated.DotNet.CodingStandards.Tests",
+      "FilePath": "tests/Opinionated.DotNet.CodingStandards.Tests/Opinionated.DotNet.CodingStandards.Tests.csproj",
+      "TargetFrameworks": [
+        {
+          "Name": "net10.0",
+          "Dependencies": [
+            { "Name": "Shouldly", "ResolvedVersion": "4.3.0", "LatestVersion": "4.4.0", "UpgradeSeverity": "Minor" },
+            { "Name": "xunit.v3", "ResolvedVersion": "4.0.4", "LatestVersion": "4.0.4", "UpgradeSeverity": "None" },
+            { "Name": "Meziantou.Analyzer", "ResolvedVersion": "3.0.357", "LatestVersion": "3.0.360", "UpgradeSeverity": "Patch" },
+            { "Name": "StyleCop.Analyzers", "ResolvedVersion": "1.2.0-beta.556", "LatestVersion": "1.2.0-beta.556", "UpgradeSeverity": "Major" }
+          ]
+        }
+      ]
+    },
+    {
+      "Name": "Opinionated.DotNet.CodingStandards.Tooling",
+      "FilePath": "src/Opinionated.DotNet.CodingStandards.Tooling/Opinionated.DotNet.CodingStandards.Tooling.csproj",
+      "TargetFrameworks": [
+        {
+          "Name": "net10.0",
+          "Dependencies": [
+            { "Name": "Meziantou.Analyzer", "ResolvedVersion": "3.0.357", "LatestVersion": "3.0.360", "UpgradeSeverity": "Patch" },
+            { "Name": "Microsoft.CodeAnalysis.CSharp", "ResolvedVersion": "5.13.0", "LatestVersion": "5.14.0", "UpgradeSeverity": "Minor" }
+          ]
+        }
+      ]
+    }
+  ]
+}

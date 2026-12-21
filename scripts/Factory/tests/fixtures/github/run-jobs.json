@@ -1,0 +1,16 @@
+{
+  "total_count": 3,
+  "jobs": [
+    { "name": "detect", "status": "completed", "conclusion": "success", "html_url": "https://github.com/o/r/actions/runs/1/job/10",
+      "steps": [ { "name": "Checkout", "status": "completed", "conclusion": "success", "number": 1 } ] },
+    { "name": "open-pr", "status": "completed", "conclusion": "success", "html_url": "https://github.com/o/r/actions/runs/1/job/11",
+      "steps": [ { "name": "Bump versions", "status": "completed", "conclusion": "success", "number": 3 } ] },
+    { "name": "await-merge", "status": "completed", "conclusion": "failure", "html_url": "https://github.com/o/r/actions/runs/1/job/12",
+      "steps": [
+        { "name": "Checkout", "status": "completed", "conclusion": "success", "number": 1 },
+        { "name": "Wait for the PR to merge", "status": "completed", "conclusion": "failure", "number": 4 },
+        { "name": "Post Checkout", "status": "completed", "conclusion": "skipped", "number": 5 } ] },
+    { "name": "notify-failure", "status": "in_progress", "conclusion": null, "html_url": "https://github.com/o/r/actions/runs/1/job/13",
+      "steps": [] }
+  ]
+}

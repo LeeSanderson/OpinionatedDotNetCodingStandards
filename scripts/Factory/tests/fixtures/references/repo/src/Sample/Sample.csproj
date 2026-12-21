@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Version="5.13.0" Include="Microsoft.CodeAnalysis.CSharp" />
+    <PackageReference Include="Shared.Package" Version="1.0.0" />
+    <PackageReference Include="Shouldly.Extensions" Version="1.0.0" />
+  </ItemGroup>
+</Project>
