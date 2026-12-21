@@ -1878,3 +1878,219 @@ function New-AnalyzerPr {
 
 Export-ModuleMember -Function New-ChangelogSection, Add-ChangelogSection, Get-FreshnessVerdict, Merge-FactoryState, New-AnalyzerPr
 #endregion Open PR (#64)
+
+#region Release notes (#67)
+# The open-pr job's best-effort release notes: Claude reads each bumped Bundled analyzer's upstream
+# release notes and writes `### Changed` bullets to one file; these functions read that file and
+# merge its bullets into the changelog. Exported separately so this block merges cleanly with other
+# tickets'.
+
+function Read-ReleaseNote {
+    <#
+    .SYNOPSIS
+    Reads the bullets Claude wrote to a release-notes output file.
+
+    .DESCRIPTION
+    Returns each `-` or `*` bullet as one line of text, without its marker; an indented line that
+    follows a bullet is joined onto it. Headings, prose and blank lines are dropped, and so are
+    "Bumped X from a to b." bullets, which the changelog already has. A missing or empty file
+    (Claude failed or found nothing) returns nothing.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Path
+    )
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return
+    }
+
+    $bullets = [System.Collections.Generic.List[string]]::new()
+    $current = $null
+    foreach ($line in ((Get-Content -LiteralPath $Path -Raw) -split '\r?\n')) {
+        if ($line -match '^[-*]\s+(?<text>\S.*)$') {
+            if ($current) { $bullets.Add($current) }
+            $current = $Matches['text'].Trim()
+        }
+        elseif ($current -and $line -match '^\s+(?<text>\S.*)$') {
+            $current += ' ' + $Matches['text'].Trim()
+        }
+        else {
+            if ($current) { $bullets.Add($current) }
+            $current = $null
+        }
+    }
+    if ($current) { $bullets.Add($current) }
+
+    $bullets | Where-Object { $_ -notmatch '^Bumped \S+ from \S+ to \S+' }
+}
+
+function Add-ReleaseNote {
+    <#
+    .SYNOPSIS
+    Adds release-note bullets to a version's `### Changed` list.
+
+    .DESCRIPTION
+    -Changelog is CHANGELOG.md text or the changelog section on its own. The bullets go directly
+    after the last "- Bumped X from a to b." line under `## [<Version>]` -> `### Changed`, wrapped
+    at 90 columns like the generated bullets. Keeps the text's line endings. No notes return the
+    text unchanged. Throws when the version has no Bumped line under `### Changed`, since the
+    Factory always writes one per Bundled analyzer.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Changelog,
+
+        [Parameter(Mandatory)]
+        [ValidatePattern('^v\d+\.\d+\.\d+$')]
+        [string] $Version,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [string[]] $Note
+    )
+
+    $notes = @($Note | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($notes.Count -eq 0) {
+        return $Changelog
+    }
+
+    $newline = if ($Changelog.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $lines = [System.Collections.Generic.List[string]]::new([string[]](($Changelog -replace "`r`n", "`n") -split "`n"))
+
+    $heading = "## [$Version]"
+    $start = $lines.FindIndex([Predicate[string]] { param($line) $line.TrimEnd() -eq $heading })
+    $insertAt = -1
+    if ($start -ge 0) {
+        $inChanged = $false
+        for ($index = $start + 1; $index -lt $lines.Count -and -not $lines[$index].StartsWith('## '); $index++) {
+            $line = $lines[$index]
+            if ($line.StartsWith('### ')) {
+                $inChanged = $line.TrimEnd() -eq '### Changed'
+            }
+            elseif ($inChanged -and $line.StartsWith('- Bumped ')) {
+                $insertAt = $index + 1
+                while ($insertAt -lt $lines.Count -and $lines[$insertAt] -match '^\s+\S') {
+                    $insertAt++
+                }
+            }
+        }
+    }
+    if ($insertAt -lt 0) {
+        throw "The changelog has no 'Bumped' line under '### Changed' for $Version to add release notes after."
+    }
+
+    $formatted = [string[]](($notes | ForEach-Object { Format-ChangelogBullet $_ }) -join "`n" -split "`n")
+    $lines.InsertRange($insertAt, $formatted)
+    $lines -join $newline
+}
+
+function Get-ReleaseNoteSource {
+    <#
+    .SYNOPSIS
+    Looks up where a bumped Bundled analyzer publishes its release notes.
+
+    .DESCRIPTION
+    -Map is scripts/Factory/release-notes-sources.json, parsed: analyzer id -> URL list, where
+    `{from}` and `{to}` stand for the bump's versions. -Analyzer is one factory-state bump (name,
+    from, to). Returns Name, From, To, Url (filled in) and Domain (the URLs' hosts, once each, in
+    order): Claude may fetch only those domains. Throws for an analyzer the map does not know.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Map,
+
+        [Parameter(Mandatory)]
+        [object] $Analyzer
+    )
+
+    $entry = $Map.PSObject.Properties | Where-Object { $_.Name -ieq $Analyzer.name } | Select-Object -First 1
+    if (-not $entry -or @($entry.Value).Count -eq 0) {
+        throw "The release-notes map has no URLs for $($Analyzer.name). Add it to scripts/Factory/release-notes-sources.json."
+    }
+
+    $urls = [string[]]@(foreach ($template in @($entry.Value)) {
+            ([string]$template).Replace('{from}', [string]$Analyzer.from).Replace('{to}', [string]$Analyzer.to)
+        })
+    $domains = [string[]]@($urls | ForEach-Object { ([uri]$_).Host.ToLowerInvariant() } | Select-Object -Unique)
+
+    [pscustomobject]@{
+        Name   = [string]$Analyzer.name
+        From   = [string]$Analyzer.from
+        To     = [string]$Analyzer.to
+        Url    = $urls
+        Domain = $domains
+    }
+}
+
+function New-ReleaseNotePrompt {
+    <#
+    .SYNOPSIS
+    Fills the release-notes prompt template (scripts/Factory/prompts/release-notes.md).
+
+    .DESCRIPTION
+    -Source is a Get-ReleaseNoteSource result. -AddedRule lists the bump's Added rules from that
+    analyzer, which the changelog already covers, so Claude leaves them out. -OutputFile is the
+    one file Claude may write. Tokens: @@ANALYZER@@, @@FROM@@, @@TO@@, @@URLS@@ (a bullet per
+    URL), @@ADDED_RULES@@ and @@OUTPUT_FILE@@. Returns LF text.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Template,
+
+        [Parameter(Mandatory)]
+        [object] $Source,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [string[]] $AddedRule,
+
+        [Parameter(Mandatory)]
+        [string] $OutputFile
+    )
+
+    $added = @($AddedRule | Where-Object { $_ })
+    Format-Template -Template $Template -Value @{
+        ANALYZER    = $Source.Name
+        FROM        = $Source.From
+        TO          = $Source.To
+        URLS        = (@($Source.Url | ForEach-Object { "- $_" }) -join "`n")
+        ADDED_RULES = if ($added.Count -gt 0) { (@($added | ForEach-Object { "``$_``" }) -join ', ') } else { 'none' }
+        OUTPUT_FILE = $OutputFile
+    }
+}
+
+$script:ClaudeCoAuthor = 'Co-Authored-By: Claude <noreply@anthropic.com>'
+
+function Add-ClaudeCoAuthor {
+    <#
+    .SYNOPSIS
+    Ends a commit message with the Claude co-author trailer, once.
+
+    .DESCRIPTION
+    Factory commits that contain Claude's edits carry this trailer; the author stays Opinionated
+    Factory.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Message
+    )
+
+    if ($Message -match "(?m)^$([regex]::Escape($script:ClaudeCoAuthor))\s*$") {
+        return $Message
+    }
+    $Message.TrimEnd() + "`n`n" + $script:ClaudeCoAuthor
+}
+
+Export-ModuleMember -Function Read-ReleaseNote, Add-ReleaseNote, Get-ReleaseNoteSource, New-ReleaseNotePrompt, Add-ClaudeCoAuthor
+#endregion Release notes (#67)

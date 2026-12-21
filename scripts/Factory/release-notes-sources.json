@@ -1,0 +1,27 @@
+{
+  "Meziantou.Analyzer": [
+    "https://github.com/meziantou/Meziantou.Analyzer/releases",
+    "https://github.com/meziantou/Meziantou.Analyzer/releases/tag/{to}",
+    "https://github.com/meziantou/Meziantou.Analyzer/compare/{from}...{to}"
+  ],
+  "Microsoft.CodeAnalysis.BannedApiAnalyzers": [
+    "https://raw.githubusercontent.com/dotnet/roslyn/main/src/RoslynAnalyzers/Microsoft.CodeAnalysis.BannedApiAnalyzers/Core/AnalyzerReleases.Shipped.md",
+    "https://raw.githubusercontent.com/dotnet/roslyn/main/src/RoslynAnalyzers/Microsoft.CodeAnalysis.BannedApiAnalyzers/Core/AnalyzerReleases.Unshipped.md"
+  ],
+  "Microsoft.CodeAnalysis.NetAnalyzers": [
+    "https://raw.githubusercontent.com/dotnet/sdk/main/src/Microsoft.CodeAnalysis.NetAnalyzers/src/Microsoft.CodeAnalysis.NetAnalyzers/AnalyzerReleases.Shipped.md",
+    "https://raw.githubusercontent.com/dotnet/sdk/main/src/Microsoft.CodeAnalysis.NetAnalyzers/src/Microsoft.CodeAnalysis.NetAnalyzers/AnalyzerReleases.Unshipped.md"
+  ],
+  "NoComments.Analyzers": [
+    "https://raw.githubusercontent.com/LeeSanderson/NoComments.Analyzers/main/CHANGELOG.md",
+    "https://github.com/LeeSanderson/NoComments.Analyzers/releases/tag/v{to}"
+  ],
+  "SonarAnalyzer.CSharp": [
+    "https://github.com/SonarSource/sonar-dotnet/releases",
+    "https://github.com/SonarSource/sonar-dotnet/releases/tag/{to}"
+  ],
+  "StyleCop.Analyzers": [
+    "https://github.com/DotNetAnalyzers/StyleCopAnalyzers/releases",
+    "https://github.com/DotNetAnalyzers/StyleCopAnalyzers/releases/tag/{to}"
+  ]
+}
