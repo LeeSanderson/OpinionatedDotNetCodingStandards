@@ -1,0 +1,5 @@
+[
+  { "databaseId": 301, "status": "completed", "conclusion": "failure", "headBranch": "v1.0.4", "url": "https://github.com/o/r/actions/runs/301", "createdAt": "2026-12-21T10:00:00Z" },
+  { "databaseId": 302, "status": "in_progress", "conclusion": "", "headBranch": "v1.0.4", "url": "https://github.com/o/r/actions/runs/302", "createdAt": "2026-12-21T10:05:00Z" },
+  { "databaseId": 290, "status": "completed", "conclusion": "success", "headBranch": "v1.0.3", "url": "https://github.com/o/r/actions/runs/290", "createdAt": "2026-11-30T09:00:00Z" }
+]

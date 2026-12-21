@@ -378,9 +378,83 @@ jobs:
           PR_NUMBER: ${{ needs.open-pr.outputs.pr_number }}
         run: ./scripts/Factory/Wait-FactoryMerge.ps1 -PullRequest $env:PR_NUMBER -TimeoutMinutes 180
 
+  # Analyzer bump only (a Lightweight bump has no PRD and no changelog version): tag the patch
+  # Release on main with the release-tag script. -SkipTests skips only its full test suite, which
+  # CI already ran on the merged PR; dependency sync, Rule reference, import casing and the
+  # changelog heading are still checked, and a failed check fails the job before any tag exists.
+  # The tag is pushed with FACTORY_TOKEN so that release.yml triggers. Never -Force, never a retry.
+  #
+  # always(): open-pr runs under always(), so a skipped ancestor would otherwise skip this job.
+  release:
+    name: release
+    needs: [open-pr, await-merge]
+    if: >-
+      always() && needs.await-merge.result == 'success' &&
+      needs.open-pr.outputs.prd_number != '' && needs.open-pr.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      # The release-tag script must run on main, with every tag to compute the next version.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Set up .NET SDK (honours global.json)
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Tag the release
+        id: tag
+        env:
+          FACTORY_TOKEN: ${{ secrets.FACTORY_TOKEN }}
+          VERSION: ${{ needs.open-pr.outputs.version }}
+        run: ./scripts/Factory/Invoke-FactoryRelease.ps1 -Version $env:VERSION
+
+  # Watches the release.yml run the tag push started; succeeds only when it publishes. On failure
+  # its failure_note (the tag already exists, the failing release.yml step and a link) is added
+  # to the PRD comment by notify-failure. Reading runs needs only GITHUB_TOKEN.
+  await-publish:
+    name: await-publish
+    needs: release
+    if: always() && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    # release.yml runs the full suite on Windows (~40 min) before it packs and pushes.
+    timeout-minutes: 100
+    permissions:
+      actions: read
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    outputs:
+      failure_note: ${{ steps.wait.outputs.failure_note }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Wait for release.yml to publish
+        id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: ./scripts/Factory/Wait-FactoryPublish.ps1 -Tag $env:TAG -TimeoutMinutes 90
+
   notify-failure:
     name: notify-failure
-    needs: [detect, prepare, open-pr, await-merge]
+    needs: [detect, prepare, open-pr, await-merge, release, await-publish]
     if: failure() && inputs.dry_run != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -410,4 +484,5 @@ jobs:
           GH_TOKEN: ${{ secrets.FACTORY_TOKEN }}
           NUMBER: ${{ needs.prepare.outputs.prd_number || needs.open-pr.outputs.pr_number }}
           OWNER: ${{ github.repository_owner }}
-        run: ./scripts/Factory/Send-FactoryFailure.ps1 -Number "$env:NUMBER" -JobsPath "$env:RUNNER_TEMP/jobs.json" -Assignee $env:OWNER
+          NOTE: ${{ needs.await-publish.outputs.failure_note }}
+        run: ./scripts/Factory/Send-FactoryFailure.ps1 -Number "$env:NUMBER" -JobsPath "$env:RUNNER_TEMP/jobs.json" -Assignee $env:OWNER -Note "$env:NOTE"

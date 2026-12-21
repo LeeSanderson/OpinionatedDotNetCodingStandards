@@ -1878,3 +1878,130 @@ function New-AnalyzerPr {
 
 Export-ModuleMember -Function New-ChangelogSection, Add-ChangelogSection, Get-FreshnessVerdict, Merge-FactoryState, New-AnalyzerPr
 #endregion Open PR (#64)
+
+#region Release (#65)
+# The release and await-publish jobs: tag the patch Release after the Analyzer bump PR merges, then
+# watch the release.yml run that the tag push starts.
+
+function Get-PublishAction {
+    <#
+    .SYNOPSIS
+    Decides the await-publish job's next move from one `gh run list --workflow release.yml --json
+    databaseId,status,conclusion,headBranch,url` snapshot.
+
+    .DESCRIPTION
+    For a tag push, headBranch is the tag name. Only runs for -Tag count; the newest one (highest
+    databaseId) decides. Returns Action (Wait, Published or Fail), Reason, RunId and Url.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]] $Run,
+
+        [Parameter(Mandatory)]
+        [string] $Tag
+    )
+
+    $latest = @($Run) |
+        Where-Object { (Get-OptionalProperty $_ 'headBranch') -eq $Tag } |
+        Sort-Object { [long]$_.databaseId } -Descending |
+        Select-Object -First 1
+
+    if (-not $latest) {
+        return [pscustomobject]@{ Action = 'Wait'; Reason = "release.yml has not started for $Tag yet."; RunId = $null; Url = $null }
+    }
+
+    $result = { param($Action, $Reason) [pscustomobject]@{ Action = $Action; Reason = $Reason; RunId = $latest.databaseId; Url = $latest.url } }
+
+    if ($latest.status -ne 'completed') {
+        return & $result 'Wait' "release.yml is $($latest.status) for $Tag."
+    }
+    if ($latest.conclusion -eq 'success') {
+        return & $result 'Published' "release.yml published $Tag."
+    }
+    & $result 'Fail' "release.yml finished with $($latest.conclusion) for $Tag."
+}
+
+function Get-FactoryReleaseTag {
+    <#
+    .SYNOPSIS
+    Returns the patch tag the release job pushes, after checking it is the version open-pr wrote
+    the changelog section for.
+
+    .DESCRIPTION
+    The release-tag script computes the next patch tag itself. If someone tagged a Release while
+    the PR was waiting to merge, that tag would no longer match the merged changelog heading, so
+    this throws instead of tagging a different version.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [AllowNull()]
+        [string[]] $Tag,
+
+        [Parameter(Mandatory)]
+        [string] $Version
+    )
+
+    $next = (Get-NextVersionTag -Tag $Tag -Bump Patch).Next
+    if ($next -ne $Version) {
+        throw "The next patch tag is $next, but the merged changelog section is for $Version. Another Release was tagged during the run; tag this one by hand."
+    }
+    $next
+}
+
+function New-PublishFailureNote {
+    <#
+    .SYNOPSIS
+    Builds the paragraph the Factory adds to its PRD failure comment when await-publish fails.
+
+    .DESCRIPTION
+    By then the tag is already pushed, so the note says so and tells the maintainer not to re-run
+    the Factory for that version. -Job is the `jobs` array of `gh run view <id> --json jobs` for
+    the release.yml run; the first failed job and its first failed step are named. -RunUrl and -Job
+    are absent when release.yml never started.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Tag,
+
+        [Parameter(Mandatory)]
+        [string] $Reason,
+
+        [string] $RunUrl,
+
+        [AllowEmptyCollection()]
+        [object[]] $Job = @()
+    )
+
+    $failed = 'failure', 'cancelled', 'timed_out'
+    $lines = @("The tag ``$Tag`` already exists: $Reason")
+
+    $failedJob = @($Job) | Where-Object { $failed -contains (Get-OptionalProperty $_ 'conclusion') } | Select-Object -First 1
+    if ($RunUrl) {
+        $where = ''
+        if ($failedJob) {
+            $where = "It failed in job ``$($failedJob.name)``"
+            $failedStep = @(Get-OptionalProperty $failedJob 'steps') |
+                Where-Object { $failed -contains (Get-OptionalProperty $_ 'conclusion') } |
+                Select-Object -First 1
+            if ($failedStep) {
+                $where += ", step ``$($failedStep.name)``"
+            }
+            $where += '. '
+        }
+        $lines += "${where}See [the release.yml run]($RunUrl)."
+    }
+
+    $lines += 'Do not re-run the Factory for this version. Fix the cause, then re-run the failed release.yml jobs, or delete the tag with `scripts/Remove-LastReleaseTag.ps1` and tag again by hand.'
+    $lines -join "`n"
+}
+
+Export-ModuleMember -Function Get-FactoryReleaseTag, Get-PublishAction, New-PublishFailureNote
+#endregion Release (#65)
