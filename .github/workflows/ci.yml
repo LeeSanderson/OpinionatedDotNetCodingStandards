@@ -49,6 +49,17 @@ jobs:
       - name: Check MSBuild import path casing
         run: dotnet ./scripts/CheckImportPathCasing.cs
 
+      # Pester tests for the Factory module (scripts/Factory). Run.Exit makes Invoke-Pester exit
+      # non-zero on any failing test, which fails the step. The runner image ships Pester 5+.
+      - name: Test Factory module (Pester)
+        run: |
+          Import-Module Pester -MinimumVersion 5.0
+          $config = New-PesterConfiguration
+          $config.Run.Path = 'scripts/Factory/tests'
+          $config.Run.Exit = $true
+          $config.Output.Verbosity = 'Detailed'
+          Invoke-Pester -Configuration $config
+
       # Faithful port of Azure Cache@2: caches the user NuGet packages folder keyed on
       # Directory.Packages.props + all .csproj files. This speeds up only the main-solution
       # restore; the integration tests use per-fixture temporary globalPackagesFolders.

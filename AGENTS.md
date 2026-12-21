@@ -34,6 +34,7 @@ dotnet test --no-build -- --filter-class "*CodeAnalysisRulesDesign*"   # run one
 dotnet test --no-build -- --filter-namespace "*CodeAnalysisRules*"     # run a subdirectory of classes
 dotnet test --no-build -- --filter-method "*MyNewTestMethod*"          # run one test method
 dotnet ./scripts/CheckNugetDependenciesMatchProps.cs          # verify nuspec deps == Directory.Packages.props
+Invoke-Pester -Path scripts/Factory/tests                     # Factory module tests (Pester 5+)
 ```
 
 **Do not use `--filter "FullyQualifiedName~..."`.** That is VSTest syntax; passing it routes
