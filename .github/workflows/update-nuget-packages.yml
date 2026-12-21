@@ -7,8 +7,7 @@
 #
 #   Lightweight bump: detect -> open-pr -> await-merge
 #   Analyzer bump:    detect -> prepare -> implement -> open-pr -> await-merge -> release -> await-publish
-#                     (implement onwards are added by later tickets; today an Analyzer bump stops
-#                     once prepare has created the PRD and Tickets and pushed the setup branch)
+#                     (implement, release and await-publish are added by later tickets)
 #
 # Credentials: checkout never persists a credential. GITHUB_TOKEN gets read-only permissions per job.
 # Every write to GitHub (push, PR, merge, comment) uses FACTORY_TOKEN, because events caused by
@@ -50,6 +49,8 @@ env:
   DOTNET_NOLOGO: true
   # A schedule run has no inputs, so this is 'false' unless a dispatch asked for a dry run.
   DRY_RUN: ${{ inputs.dry_run == true }}
+  # Claude model for Ticket runs and build repair (ADR 0001).
+  FACTORY_MODEL_TICKET: claude-opus-5-5
 
 jobs:
   detect:
@@ -165,14 +166,64 @@ jobs:
         continue-on-error: true
         run: dotnet build Opinionated.DotNet.CodingStandards.slnx --configuration Release | Tee-Object -FilePath "$env:RUNNER_TEMP/factory-prepare/build.log"
 
-      # Build repair hook (#66): when the build fails, Claude repairs the repo's own code (src/,
-      # tests/, scripts/ only), the diff allow-list is checked and the build runs again. Until
-      # then a failed build fails the job, before any GitHub write.
-      - name: Stop on a failed build
+      # Build repair (#66), only when the build failed. A new Rule probably fires on the repo's own
+      # code (Dogfooding): Claude fixes the code, the script checks Claude's diff against the
+      # allow-list (src/, tests/, scripts/ only; no Payload, editorconfig, MSBuild file, Severity
+      # or inline suppression), the build runs again from clean, and a green repair is committed
+      # on its own with a Claude co-author line before the setup commit. A broken allow-list or a
+      # red rebuild fails the job before any GitHub write; notify-failure reports it. A fix that
+      # needs a Severity change is a human decision.
+      - name: Install Claude Code
+        if: steps.build.outcome == 'failure'
+        env:
+          DISABLE_AUTOUPDATER: 1
+        run: |
+          npm install --global @anthropic-ai/claude-code@2.1.352
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          claude --version
+
+      # The only secret this step gets is CLAUDE_CODE_OAUTH_TOKEN (ADR 0001); checkout persisted
+      # no credential. The script saves the checker scripts outside the checkout before Claude runs.
+      - name: Repair the build with Claude
+        if: steps.build.outcome == 'failure'
+        timeout-minutes: 40
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          DISABLE_AUTOUPDATER: 1
+          # A Release build of the solution can take longer than Claude's default 2-minute Bash limit.
+          BASH_DEFAULT_TIMEOUT_MS: 900000
+          BASH_MAX_TIMEOUT_MS: 900000
+        run: >
+          ./scripts/Factory/Invoke-ClaudeBuildRepair.ps1
+          -BuildLogPath "$env:RUNNER_TEMP/factory-prepare/build.log"
+          -OutputDirectory "$env:RUNNER_TEMP/factory-prepare"
+          -StateDirectory "$env:RUNNER_TEMP/factory-repair"
+          -Model $env:FACTORY_MODEL_TICKET
+
+      # Runs the copy saved before Claude ran, not the checkout Claude edited.
+      - name: Check the repair against the allow-list
+        if: steps.build.outcome == 'failure'
+        run: >
+          & "$env:RUNNER_TEMP/factory-repair/Factory/Confirm-BuildRepair.ps1"
+          -StateDirectory "$env:RUNNER_TEMP/factory-repair"
+          -OutputDirectory "$env:RUNNER_TEMP/factory-prepare"
+
+      - name: Rebuild after the repair
         if: steps.build.outcome == 'failure'
         run: |
-          Write-Host "::error title=Build failed::The solution does not build after the bump. A new Rule probably fires on the repo's own code; fix the code (never the Severity) by hand. See build.log in the factory-prepare artifact."
-          exit 1
+          dotnet build Opinionated.DotNet.CodingStandards.slnx --configuration Release | Tee-Object -FilePath "$env:RUNNER_TEMP/factory-prepare/build-after-repair.log"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error title=Build still fails after the repair::Claude's repair passed the allow-list but the build is still red. The fix may need a Severity change, which is a human decision. See build-after-repair.log and repair.diff in the factory-prepare artifact."
+            exit 1
+          }
+
+      - name: Commit the repair
+        if: steps.build.outcome == 'failure'
+        run: >
+          & "$env:RUNNER_TEMP/factory-repair/Factory/Confirm-BuildRepair.ps1"
+          -StateDirectory "$env:RUNNER_TEMP/factory-repair"
+          -OutputDirectory "$env:RUNNER_TEMP/factory-prepare"
+          -Commit
 
       - name: Create the PRD and Tickets, then push the setup commit
         id: publish
@@ -203,39 +254,86 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Lightweight bump: bump each single version reference and open the PR from a new branch.
+  # Analyzer bump: on the branch prepare pushed (and implement extended), re-run the outdated gate
+  # and fold in whatever was published during the run (a newer analyzer version that adds rules
+  # fails the run instead, with a resume_prd hint on the PRD), write the changelog section, then
+  # commit on top of the branch, push and open the PR with `Closes #<PRD>`. Both arm auto-merge
+  # with a merge commit.
+  #
+  # always() lets the job run although prepare (and later implement) is skipped on the Lightweight
+  # path; !cancelled() && !failure() still stop it after any failed or cancelled upstream job. An
+  # Analyzer bump needs its PRD, so an Analyzer dry run (which creates none) ends after prepare.
   open-pr:
     name: open-pr
-    needs: detect
-    if: needs.detect.outputs.path == 'lightweight'
+    needs: [detect, prepare]
+    if: >-
+      always() && !cancelled() && !failure() &&
+      (needs.detect.outputs.path == 'lightweight' ||
+      (needs.detect.outputs.path == 'analyzer' && needs.prepare.outputs.prd_number != ''))
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The Analyzer re-check restores, may regenerate the editorconfigs and runs the gate twice.
+    timeout-minutes: 45
     permissions:
       contents: read
+      issues: read
     defaults:
       run:
         shell: pwsh
+    env:
+      FACTORY_PATH: ${{ needs.detect.outputs.path }}
+      PRD_NUMBER: ${{ needs.prepare.outputs.prd_number }}
+      FORCE_PACKAGE: ${{ inputs.force_package }}
     outputs:
       pr_number: ${{ steps.publish.outputs.pr_number }}
+      # For the release jobs (#65): the PRD and the patch version the changelog was written for.
+      prd_number: ${{ needs.prepare.outputs.prd_number }}
+      version: ${{ steps.changelog.outputs.version }}
     steps:
+      # An Analyzer bump continues the branch prepare pushed; its full history and tags give the
+      # next patch version. A Lightweight bump starts from the default branch.
       - name: Checkout
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ needs.prepare.outputs.branch }}
+          fetch-depth: 0
 
       - name: Bump versions
         id: bump
+        if: env.FACTORY_PATH == 'lightweight'
         env:
           OTHERS: ${{ needs.detect.outputs.others }}
         run: ./scripts/Factory/Invoke-LightweightBump.ps1 -PackagesJson $env:OTHERS -OutputDirectory "$env:RUNNER_TEMP/factory-output"
 
-      # CI builds and tests the PR; this job only checks that CI's outdated gate will pass. A
-      # force_package run targets a chosen version, not the latest, so it skips the gate.
       - name: Set up .NET SDK (honours global.json)
-        if: inputs.force_package == ''
+        if: env.FACTORY_PATH == 'analyzer' || inputs.force_package == ''
         uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
 
+      - name: Restore local dotnet tools
+        if: env.FACTORY_PATH == 'analyzer'
+        run: dotnet tool restore
+
+      # Folds in newer packages that aren't Bundled analyzers, and newer analyzer versions whose
+      # regeneration reports no Added rules. A newer version with Added rules comments on the PRD
+      # and fails here, before anything is committed or pushed. A force_package run targets a
+      # chosen version, not the latest, so it only reads the PRD.
+      - name: Re-check for newer packages
+        id: recheck
+        if: env.FACTORY_PATH == 'analyzer'
+        env:
+          GH_TOKEN: ${{ env.DRY_RUN != 'true' && secrets.FACTORY_TOKEN || github.token }}
+        run: >
+          ./scripts/Factory/Invoke-FreshnessRecheck.ps1
+          -Prd $env:PRD_NUMBER
+          -SkipRecheck:($env:FORCE_PACKAGE -ne '')
+          -OutputDirectory "$env:RUNNER_TEMP/factory-open-pr"
+          -DryRun:($env:DRY_RUN -eq 'true')
+
+      # CI builds and tests the PR; this job only checks that CI's outdated gate will pass. A
+      # force_package run targets a chosen version, not the latest, so it skips the gate.
       - name: Check nothing is left outdated
         if: inputs.force_package == ''
         run: |
@@ -245,14 +343,37 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet tool run dotnet-outdated Opinionated.DotNet.CodingStandards.slnx --fail-on-updates
 
+      # Writes the next patch version's section below `## [Unreleased]` in CHANGELOG.md: Added
+      # rules, one "Bumped X from a to b." line per Bundled analyzer, and newly Stale rules.
+      - name: Generate the changelog
+        id: changelog
+        if: env.FACTORY_PATH == 'analyzer'
+        env:
+          STATE_PATH: ${{ steps.recheck.outputs.state_path }}
+          PRD_BODY_PATH: ${{ steps.recheck.outputs.prd_body_path }}
+          FOLDED_PATH: ${{ steps.recheck.outputs.folded_path }}
+        run: >
+          ./scripts/Factory/New-AnalyzerChangelog.ps1
+          -Prd $env:PRD_NUMBER
+          -StatePath $env:STATE_PATH
+          -PrdBodyPath $env:PRD_BODY_PATH
+          -FoldedPath $env:FOLDED_PATH
+          -OutputDirectory "$env:RUNNER_TEMP/factory-open-pr"
+
+      # Release-notes hook (#67): the Claude step goes here, after the changelog and before the
+      # push. It adds its bullets to the `### Changed` list of the version in
+      # steps.changelog.outputs.version, after the "Bumped X from a to b." lines, and leaves the
+      # commit message (steps.changelog.outputs.commit_message_path) and PR body
+      # (steps.changelog.outputs.body_path) to update.
+
       - name: Commit, push and open PR
         id: publish
         env:
           FACTORY_TOKEN: ${{ env.DRY_RUN != 'true' && secrets.FACTORY_TOKEN || '' }}
-          BRANCH: ${{ steps.bump.outputs.branch }}
-          TITLE: ${{ steps.bump.outputs.title }}
-          COMMIT_MESSAGE_PATH: ${{ steps.bump.outputs.commit_message_path }}
-          BODY_PATH: ${{ steps.bump.outputs.body_path }}
+          BRANCH: ${{ steps.bump.outputs.branch || steps.changelog.outputs.branch }}
+          TITLE: ${{ steps.bump.outputs.title || steps.changelog.outputs.title }}
+          COMMIT_MESSAGE_PATH: ${{ steps.bump.outputs.commit_message_path || steps.changelog.outputs.commit_message_path }}
+          BODY_PATH: ${{ steps.bump.outputs.body_path || steps.changelog.outputs.body_path }}
           BASE: ${{ github.event.repository.default_branch }}
         run: >
           ./scripts/Factory/Publish-FactoryChange.ps1
@@ -261,8 +382,18 @@ jobs:
           -CommitMessagePath $env:COMMIT_MESSAGE_PATH
           -BodyPath $env:BODY_PATH
           -Base $env:BASE
+          -ExistingBranch:($env:FACTORY_PATH -eq 'analyzer')
           -ArtifactDirectory "$env:RUNNER_TEMP/factory-artifacts"
           -DryRun:($env:DRY_RUN -eq 'true')
+
+      - name: Upload open-pr files
+        if: always() && env.FACTORY_PATH == 'analyzer'
+        uses: actions/upload-artifact@v7
+        with:
+          name: factory-open-pr
+          path: ${{ runner.temp }}/factory-open-pr
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Upload dry-run artifacts
         if: env.DRY_RUN == 'true'
@@ -276,7 +407,9 @@ jobs:
   await-merge:
     name: await-merge
     needs: open-pr
-    if: needs.open-pr.result == 'success' && needs.open-pr.outputs.pr_number != ''
+    # always(): open-pr itself runs under always(), so a skipped prepare (Lightweight path) would
+    # otherwise skip this job too.
+    if: always() && needs.open-pr.result == 'success' && needs.open-pr.outputs.pr_number != ''
     runs-on: ubuntu-latest
     # CI's full suite runs on two OSes (~40 min each) and may run twice after a branch update.
     timeout-minutes: 200
