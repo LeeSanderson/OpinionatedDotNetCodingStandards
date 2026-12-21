@@ -56,6 +56,8 @@ env:
   DRY_RUN: ${{ inputs.dry_run == true }}
   # Claude model for Ticket runs and build repair (ADR 0001).
   FACTORY_MODEL_TICKET: claude-opus-5-5
+  # Claude model for the best-effort release notes in open-pr.
+  FACTORY_MODEL_RELEASE_NOTES: claude-sonnet-5-5
   # The pinned Claude Code CLI for every Claude step; never 'latest'.
   CLAUDE_CODE_VERSION: 2.1.352
 
@@ -457,11 +459,51 @@ jobs:
           -FoldedPath $env:FOLDED_PATH
           -OutputDirectory "$env:RUNNER_TEMP/factory-open-pr"
 
-      # Release-notes hook (#67): the Claude step goes here, after the changelog and before the
-      # push. It adds its bullets to the `### Changed` list of the version in
-      # steps.changelog.outputs.version, after the "Bumped X from a to b." lines, and leaves the
-      # commit message (steps.changelog.outputs.commit_message_path) and PR body
-      # (steps.changelog.outputs.body_path) to update.
+      # Release notes (best effort, ADR 0001): Claude reads each bumped analyzer's upstream release
+      # notes and writes `### Changed` bullets about existing Rules. A failure, timeout or empty
+      # result in any of these three steps is logged and the job goes on; the changelog then keeps
+      # its generated lines only. Release notes never block a Release.
+      - name: Set up the sandbox user and Claude Code
+        id: install_claude_release_notes
+        if: env.FACTORY_PATH == 'analyzer'
+        continue-on-error: true
+        run: ./scripts/Factory/Initialize-FactorySandbox.ps1 -ClaudeCodeVersion $env:CLAUDE_CODE_VERSION
+
+      # The only secret this step gets is CLAUDE_CODE_OAUTH_TOKEN; checkout persisted no
+      # credential. Claude runs as the sandbox user in an empty directory outside the checkout,
+      # with WebFetch on the mapped release-notes domains only, and may write one file there.
+      - name: Write release notes with Claude
+        id: release_notes
+        if: env.FACTORY_PATH == 'analyzer' && steps.install_claude_release_notes.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          DISABLE_AUTOUPDATER: 1
+          STATE_PATH: ${{ steps.recheck.outputs.state_path }}
+        run: >
+          ./scripts/Factory/Invoke-ClaudeReleaseNotes.ps1
+          -StatePath $env:STATE_PATH
+          -OutputDirectory "$env:RUNNER_TEMP/factory-open-pr/release-notes"
+          -Model $env:FACTORY_MODEL_RELEASE_NOTES
+
+      # Merges whatever bullets exist (none after a failed Claude step) into CHANGELOG.md, the
+      # changelog section and the PR body, and adds the Claude co-author line to the commit message.
+      - name: Add the release notes to the changelog
+        if: env.FACTORY_PATH == 'analyzer'
+        continue-on-error: true
+        env:
+          VERSION: ${{ steps.changelog.outputs.version }}
+          SECTION_PATH: ${{ steps.changelog.outputs.changelog_section_path }}
+          BODY_PATH: ${{ steps.changelog.outputs.body_path }}
+          COMMIT_MESSAGE_PATH: ${{ steps.changelog.outputs.commit_message_path }}
+        run: >
+          ./scripts/Factory/Add-ReleaseNotes.ps1
+          -NotesDirectory "$env:RUNNER_TEMP/factory-open-pr/release-notes"
+          -Version $env:VERSION
+          -SectionPath $env:SECTION_PATH
+          -BodyPath $env:BODY_PATH
+          -CommitMessagePath $env:COMMIT_MESSAGE_PATH
 
       - name: Commit, push and open PR
         id: publish
