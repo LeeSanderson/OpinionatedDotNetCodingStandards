@@ -110,6 +110,7 @@ scripts/
     New-ReleaseTag.ps1
     Remove-LastReleaseTag.ps1
     Report-OutdatedPackages.ps1
+    Factory/            The Factory's PowerShell module, scripts, prompts and Pester tests
 
 tests/
     Opinionated.DotNet.CodingStandards.Tests/
@@ -138,3 +139,13 @@ git push origin v1.2.3
 ```
 
 Update `CHANGELOG.md` before tagging to ensure the GitHub Release notes are accurate.
+
+### Analyzer updates (the Factory)
+
+The **Factory** workflow (`.github/workflows/update-nuget-packages.yml`) runs every Monday. It
+bumps outdated packages, adds a test for every new analyzer rule, updates the changelog, merges
+the PR and tags a patch release, with no human in the loop. Start it by hand with
+`gh workflow run update-nuget-packages.yml` and the `dry_run`, `force_package` or `resume_prd`
+inputs. It needs the `FACTORY_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` repository secrets. See
+`AGENTS.md` for details. The `/update-nuget-packages` Claude Code skill runs the same steps
+interactively.

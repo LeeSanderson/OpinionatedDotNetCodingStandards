@@ -23,8 +23,8 @@ File issues only into the user's own repo. Never file into `mattpocock/skills` (
 The repo is `LeeSanderson/OpinionatedDotNetCodingStandards`. The local `gh` may be older than
 2.94, so prefer the `gh api` forms above for sub-issues and blocking edges.
 
-- **PRD (spec)**: one issue labelled `prd`. `/to-spec` publishes it; `/update-nuget-packages`
-  creates one per analyzer bump.
+- **PRD (spec)**: one issue labelled `prd`. `/to-spec` publishes it; the Factory (or
+  `/update-nuget-packages`) creates one per Analyzer bump, titled `Update packages YYYY-MM-DD`.
 - **Tickets**: sub-issues of the PRD issue. Blocking edges use native issue dependencies.
 - **AFK vs HITL**: `ready-for-agent` means an agent can implement it unattended;
   `ready-for-human` means a human must do it. Agents never implement a `ready-for-human` ticket

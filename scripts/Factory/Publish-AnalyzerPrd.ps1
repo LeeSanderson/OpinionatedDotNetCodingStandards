@@ -20,6 +20,9 @@
 
     Dry run: writes prd-body.md, ticket-<RuleId>.md, ticket-update-rule-reference.md,
     commit-message.txt, changes.diff and bump.json to -ArtifactDirectory.
+
+    -Local is for a maintainer running /update-nuget-packages: git and `gh` use the caller's own
+    credentials and login instead of FACTORY_TOKEN, and the commit uses the caller's git identity.
 #>
 [CmdletBinding()]
 param(
@@ -33,6 +36,9 @@ param(
     [string] $AuthorEmail = 'opinionated-factory@users.noreply.github.com',
 
     [string] $ArtifactDirectory = (Join-Path ([System.IO.Path]::GetTempPath()) 'factory-artifacts'),
+
+    # Use the caller's own git credentials, gh login and git identity (a local run).
+    [switch] $Local,
 
     [switch] $DryRun
 )
@@ -99,9 +105,11 @@ try {
         return
     }
 
-    $env:GH_TOKEN = $env:FACTORY_TOKEN
-    if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
-        throw 'FACTORY_TOKEN is not set. Every Factory write to GitHub uses it.'
+    if (-not $Local) {
+        $env:GH_TOKEN = $env:FACTORY_TOKEN
+        if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
+            throw 'FACTORY_TOKEN is not set. Every Factory write to GitHub uses it.'
+        }
     }
     $repository = if ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { (Invoke-Native gh repo view --json nameWithOwner --jq .nameWithOwner).Trim() }
 
@@ -159,12 +167,12 @@ try {
     try {
         Set-Content -LiteralPath $messageFile -Value $commit.CommitMessage -NoNewline
         Invoke-Native git switch --create $commit.Branch | Out-Null
-        Invoke-Native git -c "user.name=$AuthorName" -c "user.email=$AuthorEmail" commit --file $messageFile | Out-Null
+        Invoke-FactoryCommit -MessagePath $messageFile -AuthorName $AuthorName -AuthorEmail $AuthorEmail -Local:$Local
     }
     finally {
         Remove-Item -LiteralPath $messageFile -Force -ErrorAction SilentlyContinue
     }
-    Invoke-WithFactoryGitCredential {
+    Invoke-WithFactoryGitCredential -Local:$Local {
         Invoke-Native git push origin "HEAD:refs/heads/$($commit.Branch)" | Out-Null
     }
     Set-ActionOutput -Name 'branch' -Value $commit.Branch

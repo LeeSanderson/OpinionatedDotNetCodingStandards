@@ -17,6 +17,9 @@
     exists, so the failure notifier can still find the PR if arming auto-merge fails.
 
     Dry run: writes changes.diff, commit-message.txt and pr-body.md to -ArtifactDirectory.
+
+    -Local is for a maintainer running /update-nuget-packages: git and `gh` use the caller's own
+    credentials and login instead of FACTORY_TOKEN, and the commit uses the caller's git identity.
 #>
 [CmdletBinding()]
 param(
@@ -42,6 +45,9 @@ param(
 
     # Commit on top of a branch that already exists on the remote instead of creating it.
     [switch] $ExistingBranch,
+
+    # Use the caller's own git credentials, gh login and git identity (a local run).
+    [switch] $Local,
 
     [switch] $DryRun
 )
@@ -91,12 +97,14 @@ else {
     Invoke-Native git switch --create $Branch | Out-Null
 }
 
-Invoke-Native git -c "user.name=$AuthorName" -c "user.email=$AuthorEmail" commit --file $CommitMessagePath | Out-Null
-Invoke-WithFactoryGitCredential {
+Invoke-FactoryCommit -MessagePath $CommitMessagePath -AuthorName $AuthorName -AuthorEmail $AuthorEmail -Local:$Local
+Invoke-WithFactoryGitCredential -Local:$Local {
     Invoke-Native git push origin "HEAD:refs/heads/$Branch" | Out-Null
 }
 
-$env:GH_TOKEN = $env:FACTORY_TOKEN
+if (-not $Local) {
+    $env:GH_TOKEN = $env:FACTORY_TOKEN
+}
 $url = (Invoke-Native gh pr create --base $Base --head $Branch --title $Title --body-file $BodyPath | Select-Object -Last 1).Trim()
 $number = (Invoke-Native gh pr view $url --json number --jq .number).Trim()
 Set-ActionOutput -Name 'pr_number' -Value $number
