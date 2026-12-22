@@ -3,9 +3,11 @@ BeforeAll {
     . (Join-Path $PSScriptRoot '..' 'Actions.ps1')
     . (Join-Path $PSScriptRoot '..' 'Sandbox.ps1')
 
-    # Records each native call instead of running sudo, so the arguments setfacl would get can be checked.
+    # Records each native call instead of running sudo, so the arguments setfacl would get can be
+    # checked. getfacl answers from $script:Acls, keyed by path.
     function Invoke-Native {
         $script:NativeCalls.Add(@($args))
+        if ($args[1] -eq 'getfacl') { $script:Acls[$args[-1]] }
     }
 }
 
@@ -60,6 +62,21 @@ Describe 'Invoke-FactorySandbox' {
 Describe 'Grant-FactorySandboxAccess' {
     BeforeEach {
         $script:NativeCalls = [System.Collections.Generic.List[object]]::new()
+        $script:Acls = @{}
+    }
+
+    It 'leaves a parent the sandbox user can already enter as it is (the checkout root above .git)' {
+        $repo = Split-Path -Parent '/work/repo/.git'
+        $work = Split-Path -Parent $repo
+        $script:Acls[$repo] = @('user::rwx', 'user:factory-sandbox:rwx', 'group::r-x', 'mask::rwx', 'other::r-x')
+        $script:Acls[$work] = @('user::rwx', 'group::r-x', 'other::r-x')
+
+        Grant-FactorySandboxAccess -User 'factory-sandbox' -Path '/work/repo/.git' -Recurse -Acl 'u:factory-sandbox:rX'
+
+        $modified = $script:NativeCalls | Where-Object { $_[1] -eq 'setfacl' } | ForEach-Object { $_[-1] }
+        $modified | Should -Not -Contain $repo
+        $modified | Should -Contain $work
+        $modified | Should -Contain '/work/repo/.git'
     }
 
     It 'passes --recursive to setfacl as one argument' {

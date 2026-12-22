@@ -53,7 +53,13 @@ function Grant-FactorySandboxAccess {
     }
     $parent = Split-Path -Parent $Path
     while ($parent -and $parent -ne '/') {
-        Invoke-Native sudo setfacl --modify "u:${User}:x" $parent | Out-Null
+        # Only a parent with no entry for the user yet gets traverse-only access. --modify replaces
+        # an existing entry, so without this check the .git grant would cut the checkout root,
+        # granted rwX just before, down to x, and listing the checkout would fail.
+        $entries = @(Invoke-Native sudo getfacl --omit-header --absolute-names $parent)
+        if (-not ($entries -match "^user:$([regex]::Escape($User)):")) {
+            Invoke-Native sudo setfacl --modify "u:${User}:x" $parent | Out-Null
+        }
         $parent = Split-Path -Parent $parent
     }
     # @(...) around the if: the if alone returns the bare string '--recursive', and splatting a
