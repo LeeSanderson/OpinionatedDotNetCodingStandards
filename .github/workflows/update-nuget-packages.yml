@@ -756,14 +756,27 @@ jobs:
         with:
           global-json-file: global.json
 
-      # On a dry run MSBuild writes a binlog of every build, including the restore dotnet runs
-      # internally for each file-based app check (diagnostics for MSB4181, see below).
+      # Diagnostics for MSB4181 (see below), dry run only: the check's restore passes when run on
+      # its own and fails inside New-ReleaseTag.ps1, whose first step is git pull. Force a restore
+      # before and after a pull, with detailed logs.
+      - name: Restore the dependency sync check around a git pull (dry run, diagnostics)
+        if: inputs.dry_run == true
+        continue-on-error: true
+        run: |
+          $dir = "$env:RUNNER_TEMP/release-check-diag"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          dotnet run --no-cache -v:detailed --file ./scripts/CheckNugetDependenciesMatchProps.cs *> "$dir/before-pull.log"
+          Write-Host "Before git pull: exit $LASTEXITCODE"
+          git pull
+          Write-Host "git pull: exit $LASTEXITCODE"
+          dotnet run --no-cache -v:detailed --file ./scripts/CheckNugetDependenciesMatchProps.cs *> "$dir/after-pull.log"
+          Write-Host "After git pull: exit $LASTEXITCODE"
+          Get-Content "$dir/after-pull.log" | Select-String -Pattern 'error|NU\d{4}:|cancel|exception' | Select-Object -First 30 | ForEach-Object Line
+
       - name: Run the release checks
         id: check
         env:
           VERSION: ${{ inputs.release_version || needs.open-pr.outputs.version }}
-          MSBUILDDEBUGENGINE: ${{ inputs.dry_run == true && '1' || '' }}
-          MSBUILDDEBUGPATH: ${{ runner.temp }}/release-check-diag/binlogs
         run: ./scripts/Factory/Invoke-FactoryRelease.ps1 -Version $env:VERSION -CheckOnly
 
       # The dependency sync check's restore fails on the runner with no NuGet error (MSB4181), and
