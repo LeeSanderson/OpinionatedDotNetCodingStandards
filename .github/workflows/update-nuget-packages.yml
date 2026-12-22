@@ -756,22 +756,28 @@ jobs:
         with:
           global-json-file: global.json
 
-      # Diagnostics for MSB4181 (see below), dry run only: the check's restore passes when run on
-      # its own and fails inside New-ReleaseTag.ps1, whose first step is git pull. Force a restore
-      # before and after a pull, with detailed logs.
-      - name: Restore the dependency sync check around a git pull (dry run, diagnostics)
+      # Diagnostics for MSB4181 (see below), dry run only: a file-based app's first restore passes
+      # when a step runs it directly and fails inside the release scripts. Each variant runs its own
+      # copy of the check, so each restores cold (the restore cache is keyed on the file path).
+      - name: Restore the dependency sync check in different contexts (dry run, diagnostics)
         if: inputs.dry_run == true
         continue-on-error: true
         run: |
           $dir = "$env:RUNNER_TEMP/release-check-diag"
           New-Item -ItemType Directory -Force $dir | Out-Null
-          dotnet run --no-cache -v:detailed --file ./scripts/CheckNugetDependenciesMatchProps.cs *> "$dir/before-pull.log"
-          Write-Host "Before git pull: exit $LASTEXITCODE"
-          git pull
-          Write-Host "git pull: exit $LASTEXITCODE"
-          dotnet run --no-cache -v:detailed --file ./scripts/CheckNugetDependenciesMatchProps.cs *> "$dir/after-pull.log"
-          Write-Host "After git pull: exit $LASTEXITCODE"
-          Get-Content "$dir/after-pull.log" | Select-String -Pattern 'error|NU\d{4}:|cancel|exception' | Select-Object -First 30 | ForEach-Object Line
+          foreach ($name in 'ProbeA', 'ProbeB', 'ProbeC', 'ProbeD') {
+            Copy-Item ./scripts/CheckNugetDependenciesMatchProps.cs "./scripts/$name.cs"
+          }
+          dotnet ./scripts/ProbeA.cs > $null
+          Write-Host "A direct: exit $LASTEXITCODE"
+          Set-Content "$dir/b.ps1" "Set-StrictMode -Version Latest; `$ErrorActionPreference = 'Stop'; dotnet ./scripts/ProbeB.cs > `$null; Write-Host `"B strict+stop: exit `$LASTEXITCODE`""
+          & "$dir/b.ps1"
+          $out = dotnet ./scripts/ProbeC.cs 2>&1
+          Write-Host "C stdout piped: exit $LASTEXITCODE"; $out | Select-Object -Last 3 | Write-Host
+          Set-Content "$dir/d-inner.ps1" "dotnet ./scripts/ProbeD.cs; Write-Host `"D nested: exit `$LASTEXITCODE`""
+          Set-Content "$dir/d-outer.ps1" "Set-StrictMode -Version Latest; `$ErrorActionPreference = 'Stop'; & '$dir/d-inner.ps1'"
+          & "$dir/d-outer.ps1"
+          Remove-Item ./scripts/Probe?.cs
 
       - name: Run the release checks
         id: check
