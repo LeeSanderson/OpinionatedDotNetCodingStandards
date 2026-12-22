@@ -86,12 +86,16 @@ Describe 'Factory scripts' {
 }
 
 Describe 'Invoke-WithFactoryGitCredential' {
+    # A fresh repo, so the checks below can't read a credential that actions/checkout saved in
+    # the CI checkout's .git/config.
     BeforeEach {
         $saved = Save-GitEnvironment
         $env:FACTORY_TOKEN = $null
+        New-TestRepository | Out-Null
     }
 
     AfterEach {
+        Pop-Location
         Restore-GitEnvironment $saved
     }
 
