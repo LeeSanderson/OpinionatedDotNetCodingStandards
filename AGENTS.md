@@ -210,7 +210,8 @@ explanations go instead of comments) live in `CODING_STANDARDS.md`.
 The **Factory** (`.github/workflows/update-nuget-packages.yml`) carries a NuGet bump from
 detection to merge with no human. An Analyzer bump (any bundled analyzer outdated) goes on to
 a published patch release; a Lightweight bump (only other packages outdated) stops at the
-merge. It runs every Monday at 08:30 UTC and on `workflow_dispatch`, with these inputs:
+merge. It runs only on `workflow_dispatch` for now; the Monday 08:30 UTC schedule is commented
+out until the first dry runs are reviewed (#69). The dispatch inputs:
 
 | Input | Effect |
 |-------|--------|

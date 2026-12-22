@@ -142,7 +142,8 @@ Update `CHANGELOG.md` before tagging to ensure the GitHub Release notes are accu
 
 ### Analyzer updates (the Factory)
 
-The **Factory** workflow (`.github/workflows/update-nuget-packages.yml`) runs every Monday. It
+The **Factory** workflow (`.github/workflows/update-nuget-packages.yml`) is started by hand
+for now; a weekly Monday run will be turned on once its first dry runs are reviewed. It
 bumps outdated packages, adds a test for every new analyzer rule, updates the changelog, merges
 the PR and tags a patch release, with no human in the loop. Start it by hand with
 `gh workflow run update-nuget-packages.yml` and the `dry_run`, `force_package` or `resume_prd`

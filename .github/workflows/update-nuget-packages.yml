@@ -27,9 +27,11 @@
 name: "Factory: update NuGet packages"
 
 on:
-  schedule:
-    # Half an hour after Dependency Check's Monday 08:00 UTC run, so both see the same nuget.org.
-    - cron: "30 8 * * 1"
+  # The weekly schedule stays off until the first dry runs are reviewed (#69). To turn it on,
+  # uncomment these lines and update the schedule wording in AGENTS.md and README.md.
+  # schedule:
+  #   # Half an hour after Dependency Check's Monday 08:00 UTC run, so both see the same nuget.org.
+  #   - cron: "30 8 * * 1"
   workflow_dispatch:
     inputs:
       dry_run:
