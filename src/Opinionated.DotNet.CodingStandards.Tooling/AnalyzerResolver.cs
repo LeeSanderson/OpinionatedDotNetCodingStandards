@@ -100,7 +100,6 @@ public static class AnalyzerResolver
             }
 
             var packageId = library.Name[..slash];
-            var version = library.Name[(slash + 1)..];
 
             if (!PackageAllowMap.ContainsKey(packageId))
             {
@@ -120,7 +119,7 @@ public static class AnalyzerResolver
                 continue;
             }
 
-            var dlls = ResolveFullDllPaths(selected, packageId, version, packageFolders);
+            var dlls = ResolveFullDllPaths(selected, ReadNuGetPackageFolderThatMayDifferInCaseFromTheLibraryName(library.Value), packageFolders);
 
             if (dlls.Count > 0)
             {
@@ -132,14 +131,18 @@ public static class AnalyzerResolver
     }
 
     private static List<string> ResolveFullDllPaths(
-        IEnumerable<string> selected, string packageId, string version, IEnumerable<string> packageFolders)
+        IEnumerable<string> selected, string? packageFolderRelativePath, IEnumerable<string> packageFolders)
     {
         var dlls = new List<string>();
+        if (string.IsNullOrEmpty(packageFolderRelativePath))
+        {
+            return dlls;
+        }
+
         foreach (var relPath in selected)
         {
             var relativePart = Path.Combine(
-                packageId,
-                version,
+                packageFolderRelativePath.Replace('/', Path.DirectorySeparatorChar),
                 relPath.Replace('/', Path.DirectorySeparatorChar));
 
             var firstPackageFolderContainingDll = packageFolders
@@ -153,6 +156,9 @@ public static class AnalyzerResolver
 
         return dlls;
     }
+
+    private static string? ReadNuGetPackageFolderThatMayDifferInCaseFromTheLibraryName(JsonElement library)
+        => library.TryGetProperty("path", out var path) ? path.GetString() : null;
 
     private static List<string> ReadPackageFolders(JsonElement root)
     {

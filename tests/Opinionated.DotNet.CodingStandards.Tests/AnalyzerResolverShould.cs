@@ -101,4 +101,43 @@ public class AnalyzerResolverShould
 
         selected.ShouldBe(candidates, ignoreOrder: true);
     }
+
+    [Fact]
+    public async Task ResolveDllsFromTheLowerCasePackageFolderNuGetExtractsTo()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try
+        {
+            var packagesFolder = Path.Combine(root, "packages");
+            var expectedDll = Path.Combine(packagesFolder, "meziantou.analyzer", "3.0.357", "analyzers", "dotnet", "cs", "Meziantou.Analyzer.dll");
+            Directory.CreateDirectory(Path.GetDirectoryName(expectedDll)!);
+            await File.WriteAllTextAsync(expectedDll, string.Empty, cancellationToken);
+
+            var projectPath = Path.Combine(root, "project", "Test.csproj");
+            var objFolder = Path.Combine(root, "project", "obj");
+            Directory.CreateDirectory(objFolder);
+            var assets = $$"""
+                {
+                  "libraries": {
+                    "Meziantou.Analyzer/3.0.357": {
+                      "type": "package",
+                      "path": "meziantou.analyzer/3.0.357",
+                      "files": [ "analyzers/dotnet/cs/Meziantou.Analyzer.dll" ]
+                    }
+                  },
+                  "packageFolders": { {{System.Text.Json.JsonSerializer.Serialize(packagesFolder + Path.DirectorySeparatorChar)}}: {} }
+                }
+                """;
+            await File.WriteAllTextAsync(Path.Combine(objFolder, "project.assets.json"), assets, cancellationToken);
+
+            var packages = await AnalyzerResolver.ResolveAsync(projectPath, Path.Combine(root, "editorconfigs"), cancellationToken);
+
+            packages.ShouldHaveSingleItem().DllPaths.ShouldBe([expectedDll]);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }
