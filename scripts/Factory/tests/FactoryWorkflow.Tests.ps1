@@ -20,17 +20,21 @@ Describe 'The Factory workflow' {
         $job = Get-Job 'publish-pr'
 
         $job | Should -Match 'secrets\.FACTORY_TOKEN'
-        $job | Should -Not -Match 'setup-dotnet'
-        $job | Should -Not -Match '(?m)^\s+run:.*\bdotnet\b'
+        $job | Should -Not -Match '\bdotnet\b'
     }
 
     It 'runs publish-pr''s scripts from the workflow''s own commit, not the branch checkout' {
         $job = Get-Job 'publish-pr'
+        $scripts = @([regex]::Matches($job, '\S*scripts/Factory/\S+\.ps1') | ForEach-Object Value)
 
         $job | Should -Match 'ref: \$\{\{ github\.sha \}\}'
-        @([regex]::Matches($job, '(?m)\S*scripts/Factory/\S+\.ps1') | ForEach-Object Value) |
-            Should -Not -Contain './scripts/Factory/Publish-FactoryChange.ps1'
-        $job | Should -Match '\.\./trusted/scripts/Factory/Publish-FactoryChange\.ps1'
+        $scripts | Should -Not -BeNullOrEmpty
+        $scripts | Where-Object { -not $_.StartsWith('../trusted/') } | Should -BeNullOrEmpty
+    }
+
+    # A cancelled run must not leave a half-made PR behind (see the workflow's concurrency).
+    It 'never publishes after the run is cancelled' {
+        Get-Job 'publish-pr' | Should -Match '(?m)^    if: .*!cancelled\(\)'
     }
 
     It 'runs prepare''s publish script from the copy saved before any Claude step' {

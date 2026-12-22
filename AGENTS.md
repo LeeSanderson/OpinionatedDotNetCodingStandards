@@ -236,7 +236,8 @@ Code: `scripts/Factory/`. Pure logic lives in `Factory.psm1`, tested with Pester
 `scripts/Factory/tests/` (fixtures under `tests/fixtures/`, run by CI). Thin orchestration
 scripts wrap it with `gh`, `git`, `dotnet` and `claude -p`; `prompts/` holds the Claude
 prompt templates. Put new deterministic logic in the module with a Pester test; orchestration
-scripts and the workflow are checked by dry runs. Claude only edits files and never receives a
+scripts and the workflow are checked by dry runs, and the workflow's token isolation also by
+`tests/FactoryWorkflow.Tests.ps1`. Claude only edits files and never receives a
 write token; scripts make every check and every GitHub write
 (`docs/adr/0001-factory-agentic-boundary.md`). The `/update-nuget-packages` skill runs the same
 scripts interactively; their `-Local` switch uses your own `gh` login and git credentials.
@@ -247,9 +248,7 @@ Isolation rules for Factory changes:
   `Sandbox.ps1`). Never run repo code as the runner user in a job that holds `FACTORY_TOKEN`
   once Claude may have edited the repo. Split the job instead, and give the token only to the
   second job (see `open-pr`/`publish-pr` and `release-check`/`release`). A token step after a
-  Claude step runs Factory scripts saved before the Claude step, or checked out from
-  `github.sha`, never the edited checkout's. `scripts/Factory/tests/FactoryWorkflow.Tests.ps1`
-  checks this for `open-pr`, `publish-pr` and `prepare`.
+  Claude step never runs the edited checkout's Factory scripts. ADR 0001 has the full rule.
 - Scripts that commit or push call `Enable-FactoryGitIsolation` (no hooks, no global or system
   git config) unless `-Local`.
 - Call native commands through `Invoke-Native`. Quote the end-of-options marker (`'--'`):

@@ -291,7 +291,9 @@ jobs:
   # ADR 0001: this step holds FACTORY_TOKEN and CLAUDE_CODE_OAUTH_TOKEN, so Claude, and the build
   # and tests of the code it writes, run as a separate sandbox user (Initialize-FactorySandbox.ps1)
   # whose environment holds only CLAUDE_CODE_OAUTH_TOKEN, and which can't read this step's
-  # processes or write .git. No git credential is ever persisted.
+  # processes or write .git. No git credential is ever persisted. Unlike open-pr, this job needs no
+  # split (#71): it runs no dotnet as the runner user (Invoke-SandboxDotnet), and the script loads
+  # every Factory file it uses before it switches to the PRD branch or runs Claude.
   #
   # A dry run implements one Ticket, makes no GitHub writes, and uploads the diff and check
   # results. For a new Analyzer bump (no PRD), the Tickets and setup diff come from prepare's
@@ -602,7 +604,8 @@ jobs:
     name: publish-pr
     needs: [prepare, implement, open-pr]
     # always(): open-pr runs under always(), so a skipped ancestor would otherwise skip this job.
-    if: always() && needs.open-pr.result == 'success'
+    # !cancelled(): a run cancelled while open-pr finished must not still push and open the PR.
+    if: always() && !cancelled() && needs.open-pr.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -669,6 +672,16 @@ jobs:
           -ExistingBranch:($env:FACTORY_PATH -eq 'analyzer')
           -ArtifactDirectory "$env:RUNNER_TEMP/factory-publish"
           -DryRun:($env:DRY_RUN -eq 'true')
+
+      # What publish-pr would have pushed, to diff against open-pr's factory-change artifact.
+      - name: Upload publish-pr dry-run artifacts
+        if: env.DRY_RUN == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: factory-dry-run-publish
+          path: ${{ runner.temp }}/factory-publish
+          if-no-files-found: error
+          retention-days: 30
 
   await-merge:
     name: await-merge

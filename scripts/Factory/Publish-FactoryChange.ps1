@@ -2,7 +2,8 @@
 <#
 .SYNOPSIS
     Commits the working tree as "Opinionated Factory", pushes a new branch, opens the PR and arms
-    auto-merge with a merge commit. With -DryRun it makes no GitHub writes and saves the diff.
+    auto-merge with a merge commit. With -DryRun it makes no GitHub writes and saves the diff. With
+    -SavePatch it only checks and saves the change for a later run with -PatchPath.
 
 .DESCRIPTION
     Every GitHub write here uses FACTORY_TOKEN (pushed via Invoke-WithFactoryGitCredential, and
@@ -94,11 +95,15 @@ if ($PatchPath -and -not $BaseTree) {
 Set-ActionOutput -Name 'pr_number' -Value ''
 Set-ActionOutput -Name 'pr_url' -Value ''
 
+function Get-HeadTree {
+    (Invoke-Native git rev-parse 'HEAD^{tree}' | Select-Object -Last 1).Trim()
+}
+
 if ($PatchPath) {
     if ($SetupDiffPath) {
         Import-SetupDiff -Path $SetupDiffPath
     }
-    $tree = (Invoke-Native git rev-parse 'HEAD^{tree}' | Select-Object -Last 1).Trim()
+    $tree = Get-HeadTree
     if ($tree -ne $BaseTree) {
         throw "The checkout's tree ($tree) is not the tree open-pr saved the change against ($BaseTree). The branch moved after open-pr; run the Factory again."
     }
@@ -125,7 +130,7 @@ if ($SavePatch -or $DryRun) {
 }
 
 if ($SavePatch) {
-    $tree = (Invoke-Native git rev-parse 'HEAD^{tree}' | Select-Object -Last 1).Trim()
+    $tree = Get-HeadTree
     Set-ActionOutput -Name 'base_tree' -Value $tree
     Write-Host "Saved the change against tree $tree for publish-pr."
     $fileList = ($staged | ForEach-Object { '- `' + $_ + '`' }) -join "`n"

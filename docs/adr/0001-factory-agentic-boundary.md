@@ -19,7 +19,8 @@ a separate sandbox user. A job that must run repo code as the runner user after 
 the repo is split, and the token goes only to the second job, on a fresh runner (`open-pr` and
 `publish-pr`, `release-check` and `release`). A token step that follows a Claude step in the same
 job runs Factory scripts saved before that Claude step, or checked out from the workflow's own
-commit, and never the scripts in the edited checkout.
+commit, and never the scripts in the edited checkout. The second job treats everything the
+first one hands it (artifacts and job outputs) as untrusted, and checks it again before any write.
 
 ## Considered Options
 
