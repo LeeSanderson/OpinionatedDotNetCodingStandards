@@ -1,0 +1,14 @@
+{
+  "jobs": [
+    {
+      "databaseId": 9001, "name": "release", "status": "completed", "conclusion": "failure",
+      "url": "https://github.com/o/r/actions/runs/301/job/9001",
+      "steps": [
+        { "name": "Checkout", "status": "completed", "conclusion": "success", "number": 1 },
+        { "name": "Test", "status": "completed", "conclusion": "success", "number": 7 },
+        { "name": "Push to NuGet", "status": "completed", "conclusion": "failure", "number": 11 },
+        { "name": "Post Checkout", "status": "completed", "conclusion": "success", "number": 12 }
+      ]
+    }
+  ]
+}

@@ -6,7 +6,8 @@ using System.Text;
 using Opinionated.DotNet.CodingStandards.Tests;
 using Opinionated.DotNet.CodingStandards.Tooling;
 
-Console.WriteLine("Generating rule reference...");
+var checkMode = args.Contains("--check");
+Console.WriteLine(checkMode ? "Checking rule reference..." : "Generating rule reference...");
 
 var rootDir = GetRootDirectory();
 var analyzerDir = Path.Combine(rootDir, "packages", "Opinionated.DotNet.CodingStandards", "pkgsrc", "config", "analyzers");
@@ -15,18 +16,40 @@ var outputFile = Path.Combine(rootDir, "docs", "rule-reference.md");
 
 var content = RuleReferenceGenerator.Generate(analyzerDir, typeof(RuleDocCoverageShould).Assembly, editorConfigPath);
 
+if (checkMode)
+{
+    var existing = File.Exists(outputFile) ? await File.ReadAllTextAsync(outputFile) : string.Empty;
+    var isUpToDate = string.Equals(
+        IgnoreAutoCrlfLineEndings(existing),
+        IgnoreAutoCrlfLineEndings(content),
+        StringComparison.Ordinal);
+    if (!isUpToDate)
+    {
+        await Console.Error.WriteLineAsync(
+            $"Check failed: {outputFile} is out of date. Regenerate it with 'dotnet ./scripts/GenerateRuleReference.cs' and commit the result.");
+        return 1;
+    }
+
+    Console.WriteLine("Check passed.");
+    return 0;
+}
+
 Directory.CreateDirectory(Path.GetDirectoryName(outputFile)!);
 await File.WriteAllTextAsync(outputFile, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 Console.WriteLine($"Written: {outputFile}");
 return 0;
 
+static string IgnoreAutoCrlfLineEndings(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
+
 static string GetRootDirectory()
 {
     var directory = Environment.CurrentDirectory;
-    while (directory != null && !Directory.Exists(Path.Combine(directory, ".git")))
+    while (directory != null && !IsCloneOrWorktreeRoot(directory))
     {
         directory = Path.GetDirectoryName(directory);
     }
 
     return directory ?? throw new InvalidOperationException("Cannot find the root of the git repository");
 }
+
+static bool IsCloneOrWorktreeRoot(string directory) => Path.Exists(Path.Combine(directory, ".git"));

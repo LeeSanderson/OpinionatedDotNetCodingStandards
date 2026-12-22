@@ -34,6 +34,7 @@ dotnet test --no-build -- --filter-class "*CodeAnalysisRulesDesign*"   # run one
 dotnet test --no-build -- --filter-namespace "*CodeAnalysisRules*"     # run a subdirectory of classes
 dotnet test --no-build -- --filter-method "*MyNewTestMethod*"          # run one test method
 dotnet ./scripts/CheckNugetDependenciesMatchProps.cs          # verify nuspec deps == Directory.Packages.props
+Invoke-Pester -Path scripts/Factory/tests                     # Factory module tests (Pester 5+)
 ```
 
 **Do not use `--filter "FullyQualifiedName~..."`.** That is VSTest syntax; passing it routes
@@ -79,7 +80,9 @@ If **any** of those conditions is false, run the full suite (`dotnet test`) befo
     its namespace mirrors the folder.
   - `UntestableRules.cs` holds class-level `[RuleDoc]` entries for rules that cannot be
     triggered by the single-project build harness.
-- `scripts/` — the dependency-sync check (run as a `dotnet` file-based app).
+- `scripts/` — `dotnet` file-based apps (dependency sync, editorconfig and rule-reference
+  generators, import casing) and the release-tag scripts.
+  - `scripts/Factory/` — the **Factory** (see §Factory).
 - The solution **dogfoods itself** via `Directory.Build.props`/`.targets`, which import
   the package's own props/targets.
 
@@ -193,7 +196,76 @@ explanations go instead of comments) live in `CODING_STANDARDS.md`.
   there becomes part of the public package.
 - **InternalsVisibleTo auto-injection.** The package auto-injects an `InternalsVisibleTo`
   attribute pointing at the test project, silently suppressing friend-assembly-sensitive
-  CA rules. Opt back in via `ignore_internalsvisibleto=true` in the `ProjectBuilder` call.
+  CA rules. Opt back in by adding an `.editorconfig` to the throwaway project
+  (`CreateProjectBuilderAsync` has no parameter for it):
+  ```csharp
+  await project.AddFileAsync(".editorconfig", """
+      [*.cs]
+      dotnet_code_quality.CA1852.ignore_internalsvisibleto = true
+      """);
+  ```
+
+## Factory
+
+The **Factory** (`.github/workflows/update-nuget-packages.yml`) carries a NuGet bump from
+detection to merge with no human. An Analyzer bump (any bundled analyzer outdated) goes on to
+a published patch release; a Lightweight bump (only other packages outdated) stops at the
+merge. It runs only on `workflow_dispatch` for now; the Monday 08:30 UTC schedule is commented
+out until the first dry runs are reviewed (#69). The dispatch inputs:
+
+| Input | Effect |
+|-------|--------|
+| `dry_run` | No GitHub writes; the generated bodies, changelog and diffs are uploaded as artifacts. |
+| `force_package` | `Name@version`: treat that one package version as the only target, even when nothing is outdated. |
+| `resume_prd` | PRD number: continue an unfinished Analyzer bump on its branch from the next open Ticket. |
+
+```powershell
+gh workflow run update-nuget-packages.yml -f dry_run=true -f force_package=Meziantou.Analyzer@3.0.359
+gh workflow run update-nuget-packages.yml -f resume_prd=140
+```
+
+Secrets (repo secrets the maintainer configures):
+- `FACTORY_TOKEN` — every push, issue, PR, merge and tag. Writes made with `GITHUB_TOKEN`
+  don't trigger CI or `release.yml`. Only script steps receive it; dry runs never do.
+- `CLAUDE_CODE_OAUTH_TOKEN` — only the Claude steps (Ticket tests, build repair, release notes).
+
+Names: PRD `Update packages YYYY-MM-DD`, branch `feat/<PRD>-update-packages-YYYY-MM-DD`;
+a Lightweight bump has no PRD and uses `feat/update-packages-YYYY-MM-DD`. While a Factory PRD
+or PR is open, a run without `resume_prd` skips.
+
+Code: `scripts/Factory/`. Pure logic lives in `Factory.psm1`, tested with Pester in
+`scripts/Factory/tests/` (fixtures under `tests/fixtures/`, run by CI). Thin orchestration
+scripts wrap it with `gh`, `git`, `dotnet` and `claude -p`; `prompts/` holds the Claude
+prompt templates. Put new deterministic logic in the module with a Pester test; orchestration
+scripts and the workflow are checked by dry runs, and the workflow's token isolation also by
+`tests/FactoryWorkflow.Tests.ps1`. Claude only edits files and never receives a
+write token; scripts make every check and every GitHub write
+(`docs/adr/0001-factory-agentic-boundary.md`). The `/update-nuget-packages` skill runs the same
+scripts interactively; their `-Local` switch uses your own `gh` login and git credentials.
+
+Isolation rules for Factory changes:
+- Claude, and every build or test of code Claude wrote, runs as the sandbox user
+  (`Initialize-FactorySandbox.ps1`, `Invoke-FactorySandbox`/`Invoke-FactoryClaude` in
+  `Sandbox.ps1`). Never run repo code as the runner user in a job that holds `FACTORY_TOKEN`
+  once Claude may have edited the repo. Split the job instead, and give the token only to the
+  second job (see `open-pr`/`publish-pr` and `release-check`/`release`). A token step after a
+  Claude step never runs the edited checkout's Factory scripts. ADR 0001 has the full rule.
+- Scripts that commit or push call `Enable-FactoryGitIsolation` (no hooks, no global or system
+  git config) unless `-Local`.
+- Call native commands through `Invoke-Native`. Quote the end-of-options marker (`'--'`):
+  PowerShell drops a bare `--` before any function sees it.
+
+Failures: `notify-failure` comments on the PRD (Analyzer bump) or PR (Lightweight bump) and
+assigns the repo owner. A failure before either exists opens a tracking issue instead.
+
+Recovering from a freshness failure ("A newer analyzer adds rules"): a newer Bundled analyzer
+version with new rules came out during the run, and `open-pr` failed before pushing.
+Re-dispatching with `resume_prd` alone fails the same way. Instead:
+1. Check out the PRD's branch and run `/update-nuget-packages`. It resumes the PRD.
+2. At the freshness checkpoint (skill step 5.1), choose **Extend**: keep the newer version, add
+   a Ticket for each new rule, record the rules and version in the PRD's `factory-state`
+   comment, then commit and push the bump.
+3. Finish the Tickets locally, or dispatch with `resume_prd: <PRD>` to let the Factory do them.
 
 ## Agent skills
 
@@ -227,4 +299,6 @@ Single-context. See `docs/agents/domain.md`.
 - **Never commit secrets** (e.g. the NuGet.org API key) — they belong in CI secrets, not
   the repo.
 - Skills under `.claude/skills/` are intentionally **.NET-generic and project-agnostic** —
-  keep them free of project-specific class names when editing.
+  keep them free of project-specific class names when editing. The exception is
+  `update-nuget-packages`, which drives this repo's Factory scripts; it may name scripts and
+  files, but still no test class names.

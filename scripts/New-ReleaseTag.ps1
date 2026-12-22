@@ -4,7 +4,19 @@ param(
     [switch] $Major,
     [switch] $Minor,
     [switch] $Patch,
-    [switch] $Force
+    [switch] $Force,
+    # Skip only the full test suite. Dependency sync, rule reference, import casing and the
+    # changelog heading checks still run.
+    [switch] $SkipTests,
+    # Run every check, then stop before tagging. The Factory runs this in a job without
+    # FACTORY_TOKEN, because the checks build and run repo code (the Rule reference check loads the
+    # test assembly).
+    [switch] $ChecksOnly,
+    # Skip the dependency sync, Rule reference and import casing checks: the Factory ran them
+    # with -ChecksOnly in a separate job, on -ExpectedCommit. The changelog heading is still checked.
+    [switch] $SkipChecks,
+    # Fail unless main is at this commit after the pull, so the tag goes on the commit that was checked.
+    [string] $ExpectedCommit
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,45 +41,37 @@ Write-Host "Pulling latest changes..."
 git pull
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "Checking NuGet dependency sync..."
-dotnet ./scripts/CheckNugetDependenciesMatchProps.cs
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-Write-Host "Checking rule reference..."
-dotnet ./scripts/GenerateRuleReference.cs --check
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-Write-Host "Checking MSBuild import path casing..."
-dotnet ./scripts/CheckImportPathCasing.cs
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-$tags = git tag -l 'v*'
-$highest = $tags |
-    Where-Object { $_ -match '^v(\d+)\.(\d+)\.(\d+)$' } |
-    Sort-Object {
-        $parts = $_ -replace '^v', '' -split '\.'
-        [int64]('{0:D9}{1:D9}{2:D9}' -f [int]$parts[0], [int]$parts[1], [int]$parts[2])
-    } -Descending |
-    Select-Object -First 1
-
-if (-not $highest) {
-    $highest = 'v0.0.0'
+if ($ExpectedCommit) {
+    $head = (git rev-parse HEAD).Trim()
+    if ($head -ne $ExpectedCommit) {
+        Write-Error "main is at $head, not the checked commit $ExpectedCommit. Something merged after the checks ran; release by hand."
+        exit 1
+    }
 }
 
-$parts = $highest -replace '^v', '' -split '\.'
-$verMajor = [int]$parts[0]
-$verMinor = [int]$parts[1]
-$verPatch = [int]$parts[2]
-
-if ($Major) {
-    $verMajor++; $verMinor = 0; $verPatch = 0
-} elseif ($Minor) {
-    $verMinor++; $verPatch = 0
+if ($SkipChecks) {
+    Write-Host "Skipping dependency sync, rule reference and import casing checks (-SkipChecks)."
 } else {
-    $verPatch++
+    Write-Host "Checking NuGet dependency sync..."
+    dotnet ./scripts/CheckNugetDependenciesMatchProps.cs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    Write-Host "Checking rule reference..."
+    dotnet ./scripts/GenerateRuleReference.cs --check
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    Write-Host "Checking MSBuild import path casing..."
+    dotnet ./scripts/CheckImportPathCasing.cs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-$newTag = "v$verMajor.$verMinor.$verPatch"
+Import-Module (Join-Path $PSScriptRoot 'Factory' 'Factory.psm1') -Force
+
+$bump = if ($Major) { 'Major' } elseif ($Minor) { 'Minor' } else { 'Patch' }
+$tags = git tag -l 'v*'
+$release = Get-NextVersionTag -Tag $tags -Bump $bump
+$highest = $release.Previous
+$newTag = $release.Next
 Write-Host "New tag: $newTag (previous: $highest)"
 
 if (-not $Force) {
@@ -76,19 +80,29 @@ if (-not $Force) {
         Write-Error "CHANGELOG.md not found. Use -Force to skip the changelog check."
         exit 1
     }
-    $version = "v$verMajor.$verMinor.$verPatch"
-    if ($changelog -notmatch "(?im)^##\s*\[$version\]") {
-        Write-Error "CHANGELOG.md has no heading matching '## [$version]'. Add a changelog entry or use -Force to skip."
+    if ($changelog -notmatch "(?im)^##\s*\[$([regex]::Escape($newTag))\]") {
+        Write-Error "CHANGELOG.md has no heading matching '## [$newTag]'. Add a changelog entry or use -Force to skip."
         exit 1
     }
 }
 
-Write-Host "Running full test suite..."
-# Every test packs and builds a throwaway project, so peak memory grows with the number of tests
-# running at once. The default (one per CPU thread) can exhaust memory on a developer machine.
-# --max-threads goes after the bare '--' because the test project runs on Microsoft.Testing.Platform.
-dotnet test -- --max-threads 3
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($SkipTests) {
+    # The Factory tags a tree that CI already tested on the merged PR, so it skips the
+    # 40-minute suite. Every other check above still runs.
+    Write-Host "Skipping full test suite (-SkipTests)."
+} else {
+    Write-Host "Running full test suite..."
+    # Every test packs and builds a throwaway project, so peak memory grows with the number of tests
+    # running at once. The default (one per CPU thread) can exhaust memory on a developer machine.
+    # --max-threads goes after the bare '--' because the test project runs on Microsoft.Testing.Platform.
+    dotnet test -- --max-threads 3
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+if ($ChecksOnly) {
+    Write-Host "Every check passed for $newTag (-ChecksOnly); no tag created."
+    exit 0
+}
 
 git tag $newTag
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

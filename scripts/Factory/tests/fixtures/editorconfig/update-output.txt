@@ -1,0 +1,33 @@
+Updating analyzer editorconfigs...
+
+Analyzer.Meziantou.Analyzer.editorconfig:
+  Added: MA0249, MA0250
+  Stale: MA0165, MA0212
+  Written.
+
+Analyzer.Microsoft.CodeAnalysis.BannedApiAnalyzers.editorconfig:
+  Added: (none)
+  Stale: (none)
+  Up to date.
+
+Analyzer.Microsoft.CodeAnalysis.NetAnalyzers.editorconfig:
+  Added: CA2027
+  Stale: CA1047, CA2218, CA2224
+  Written.
+
+Analyzer.NoComments.Analyzers.editorconfig:
+  Added: (none)
+  Stale: (none)
+  Up to date.
+
+Analyzer.SonarAnalyzer.CSharp.editorconfig:
+  Added: S9500
+  Stale: S4792, S9426
+  Written.
+
+Analyzer.StyleCop.Analyzers.Unstable.editorconfig:
+  Added: SA1700
+  Stale: (none)
+  Written.
+
+Done.
