@@ -119,4 +119,14 @@ Describe 'Merge-FactoryState' {
         $merged.date | Should -Be '2026-12-21'
         $merged.added[0].id | Should -Be 'MA0249'
     }
+
+    It 'keeps empty lists empty when nothing newer was published (an Analyzer bump with no other packages)' {
+        $analyzerOnly = Read-FactoryState -Body '<!-- factory-state: {"date":"2026-12-22","analyzers":[{"name":"Meziantou.Analyzer","from":"3.0.357","to":"3.0.359"}],"others":[],"added":[],"newlyStale":[]} -->'
+
+        $merged = Merge-FactoryState -State $analyzerOnly -Analyzer @() -Other @() -NewlyStale @()
+
+        ($merged.analyzers | ForEach-Object { "$($_.name) $($_.from) $($_.to)" }) | Should -Be @('Meziantou.Analyzer 3.0.357 3.0.359')
+        @($merged.others).Count | Should -Be 0
+        @($merged.added).Count | Should -Be 0
+    }
 }

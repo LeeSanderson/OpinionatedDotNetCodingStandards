@@ -2540,8 +2540,10 @@ function Merge-FactoryState {
 
     [pscustomobject]@{
         date       = $State.date
-        analyzers  = & $merge (Get-OptionalProperty $State 'analyzers') $Analyzer
-        others     = & $merge (Get-OptionalProperty $State 'others') $Other
+        # @() keeps an empty list an empty array; a bare (...) would pass $null, which the merge
+        # would then treat as one package with no name.
+        analyzers  = & $merge @(Get-OptionalProperty $State 'analyzers') $Analyzer
+        others     = & $merge @(Get-OptionalProperty $State 'others') $Other
         added      = @(Get-OptionalProperty $State 'added')
         newlyStale = $stale.ToArray()
     }
