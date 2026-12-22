@@ -756,6 +756,21 @@ jobs:
         with:
           global-json-file: global.json
 
+      # Diagnostics for the dependency sync check (see the next steps): on a dry run, run it first,
+      # cold and exactly as New-ReleaseTag.ps1 does, with MSBuild writing a binlog of every build,
+      # including the restore that dotnet runs internally for a file-based app.
+      - name: Run the dependency sync check cold (dry run, diagnostics)
+        if: inputs.dry_run == true
+        continue-on-error: true
+        env:
+          MSBUILDDEBUGENGINE: "1"
+          MSBUILDDEBUGPATH: ${{ runner.temp }}/release-check-diag/cold
+        run: |
+          New-Item -ItemType Directory -Force $env:MSBUILDDEBUGPATH | Out-Null
+          dotnet ./scripts/CheckNugetDependenciesMatchProps.cs
+          Write-Host "Cold run exit code: $LASTEXITCODE"
+          exit $LASTEXITCODE
+
       - name: Run the release checks
         id: check
         env:
@@ -774,7 +789,7 @@ jobs:
           Get-Content "$env:RUNNER_TEMP/release-check-diag/check-deps.log" | Select-String -Pattern 'error|warn|NU\d{4}|exception|denied' | Select-Object -First 60 | ForEach-Object Line
 
       - name: Upload the release-check diagnostics
-        if: failure()
+        if: failure() || inputs.dry_run == true
         uses: actions/upload-artifact@v7
         with:
           name: release-check-diag
