@@ -5,9 +5,9 @@
 # branch. Deterministic scripts under scripts/Factory do every step (their pure logic is in
 # Factory.psm1, covered by Pester in CI).
 #
-#   Lightweight bump: detect -> open-pr -> await-merge
-#   Analyzer bump:    detect -> prepare -> implement -> open-pr -> await-merge -> release-check -> release -> await-publish
-#   Resumed (resume_prd): implement -> open-pr -> await-merge -> release-check -> release -> await-publish
+#   Lightweight bump: detect -> open-pr -> publish-pr -> await-merge
+#   Analyzer bump:    detect -> prepare -> implement -> open-pr -> publish-pr -> await-merge -> release-check -> release -> await-publish
+#   Resumed (resume_prd): implement -> open-pr -> publish-pr -> await-merge -> release-check -> release -> await-publish
 #
 # Credentials: checkout never persists a credential. GITHUB_TOKEN gets read-only permissions per job.
 # Every write to GitHub (push, PR, merge, comment) uses FACTORY_TOKEN, because events caused by
@@ -15,9 +15,11 @@
 # run never receives FACTORY_TOKEN at all.
 #
 # Claude, and every build or test of code Claude wrote, runs as a separate sandbox user
-# (Initialize-FactorySandbox.ps1) that can't read FACTORY_TOKEN from this runner's processes. A job
-# that runs repo code as the runner user before a FACTORY_TOKEN step is split in two (release-check,
-# release).
+# (Initialize-FactorySandbox.ps1) that can't read FACTORY_TOKEN from this runner's processes. No
+# job that holds FACTORY_TOKEN runs code Claude may have written as the runner user: such a job is
+# split in two (open-pr and publish-pr, release-check and release), and a FACTORY_TOKEN step after a
+# Claude step runs Factory scripts saved before it (prepare) or checked out from github.sha
+# (publish-pr), never the edited checkout's.
 #
 # On failure, notify-failure comments on the PR (or, for an Analyzer bump, the PRD) with the failing
 # job and step and assigns the repo owner; a failure before either exists opens a tracking issue
@@ -154,6 +156,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # The publish step holds FACTORY_TOKEN after build repair may have let Claude edit the
+      # checkout, so it runs this copy, saved before any Claude step (ADR 0001).
+      - name: Save the trusted Factory scripts
+        run: Copy-Item -LiteralPath scripts/Factory -Destination "$env:RUNNER_TEMP/factory-trusted" -Recurse
+
       - name: Set up .NET SDK (honours global.json)
         uses: actions/setup-dotnet@v5
         with:
@@ -241,13 +248,16 @@ jobs:
           -OutputDirectory "$env:RUNNER_TEMP/factory-prepare"
           -Commit
 
+      # Every dotnet call as the runner user in this job (restore, the editorconfig generator, the
+      # first build) ran before any Claude step, on the commit this workflow runs from. Claude's
+      # code is only ever built in the sandbox, whose processes the rebuild step killed.
       - name: Create the PRD and Tickets, then push the setup commit
         id: publish
         env:
           FACTORY_TOKEN: ${{ env.DRY_RUN != 'true' && secrets.FACTORY_TOKEN || '' }}
           BUMP_PATH: ${{ steps.bump.outputs.bump_path }}
         run: >
-          ./scripts/Factory/Publish-AnalyzerPrd.ps1
+          & "$env:RUNNER_TEMP/factory-trusted/Publish-AnalyzerPrd.ps1"
           -BumpPath $env:BUMP_PATH
           -ArtifactDirectory "$env:RUNNER_TEMP/factory-artifacts"
           -DiffBase $env:GITHUB_SHA
@@ -359,22 +369,23 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # Lightweight bump: bump each single version reference and open the PR from a new branch.
+  # Lightweight bump: bump each single version reference for a new branch.
   # Analyzer bump: on the branch prepare pushed (and implement extended), re-run the outdated gate
   # and fold in whatever was published during the run (a newer analyzer version that adds rules
-  # fails the run instead, with a resume_prd hint on the PRD), write the changelog section, then
-  # commit on top of the branch, push and open the PR with `Closes #<PRD>`. Both arm auto-merge
-  # with a merge commit.
+  # fails the run instead, with a resume_prd hint on the PRD), and write the changelog section with
+  # `Closes #<PRD>` in the PR body.
+  #
+  # This job never holds FACTORY_TOKEN (ADR 0001, #71): it runs repo code as the runner user
+  # (restore, the editorconfig generator, the dependency sync check), and on an Analyzer bump that
+  # code may include C# Claude wrote. It checks the change against the open-pr allow-list (version
+  # references, analyzer editorconfigs, CHANGELOG.md) and saves it, with the commit message, PR
+  # body and the tree it applies to, as the factory-change artifact; publish-pr pushes it.
   #
   # always() lets the job run although prepare (and later implement) is skipped on the Lightweight
   # path; !cancelled() && !failure() still stop it after any failed or cancelled upstream job. An
   # Analyzer dry run has no PRD: it starts from the default branch, replays prepare's dry-run diff
   # (bump and any build repair) locally, reads the PRD body from that artifact, and uploads the
-  # changelog, release notes and diff instead of pushing.
-  #
-  # The commit is checked against an allow-list (version references, analyzer editorconfigs,
-  # CHANGELOG.md) before anything is pushed, and the release-notes Claude step gets no access to the
-  # checkout.
+  # changelog, release notes and diff. The release-notes Claude step gets no access to the checkout.
   open-pr:
     name: open-pr
     needs: [detect, prepare, implement]
@@ -398,7 +409,11 @@ jobs:
       PRD_NUMBER: ${{ needs.prepare.outputs.prd_number || inputs.resume_prd }}
       FORCE_PACKAGE: ${{ inputs.force_package }}
     outputs:
-      pr_number: ${{ steps.publish.outputs.pr_number }}
+      # For publish-pr: where to push, and the tree the saved change applies to.
+      factory_path: ${{ inputs.resume_prd != '' && 'analyzer' || needs.detect.outputs.path }}
+      branch: ${{ steps.bump.outputs.branch || steps.changelog.outputs.branch }}
+      title: ${{ steps.bump.outputs.title || steps.changelog.outputs.title }}
+      base_tree: ${{ steps.save.outputs.base_tree }}
       # For the release jobs (#65): the PRD and the patch version the changelog was written for.
       prd_number: ${{ needs.prepare.outputs.prd_number || inputs.resume_prd }}
       version: ${{ steps.changelog.outputs.version }}
@@ -528,25 +543,32 @@ jobs:
           -BodyPath $env:BODY_PATH
           -CommitMessagePath $env:COMMIT_MESSAGE_PATH
 
-      - name: Commit, push and open PR
-        id: publish
+      # Stages the change, checks it against the open-pr allow-list and saves changes.diff,
+      # commit-message.txt and pr-body.md; no commit, no push.
+      - name: Check and save the change
+        id: save
         env:
-          FACTORY_TOKEN: ${{ env.DRY_RUN != 'true' && secrets.FACTORY_TOKEN || '' }}
           BRANCH: ${{ steps.bump.outputs.branch || steps.changelog.outputs.branch }}
           TITLE: ${{ steps.bump.outputs.title || steps.changelog.outputs.title }}
           COMMIT_MESSAGE_PATH: ${{ steps.bump.outputs.commit_message_path || steps.changelog.outputs.commit_message_path }}
           BODY_PATH: ${{ steps.bump.outputs.body_path || steps.changelog.outputs.body_path }}
-          BASE: ${{ github.event.repository.default_branch }}
         run: >
           ./scripts/Factory/Publish-FactoryChange.ps1
           -Branch $env:BRANCH
           -Title $env:TITLE
           -CommitMessagePath $env:COMMIT_MESSAGE_PATH
           -BodyPath $env:BODY_PATH
-          -Base $env:BASE
-          -ExistingBranch:($env:FACTORY_PATH -eq 'analyzer')
           -ArtifactDirectory "$env:RUNNER_TEMP/factory-artifacts"
+          -SavePatch
           -DryRun:($env:DRY_RUN -eq 'true')
+
+      - name: Upload the change for publish-pr
+        uses: actions/upload-artifact@v7
+        with:
+          name: factory-change
+          path: ${{ runner.temp }}/factory-artifacts
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload open-pr files
         if: always() && env.FACTORY_PATH == 'analyzer'
@@ -566,12 +588,94 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Pushes the change open-pr saved and opens the PR, arming auto-merge with a merge commit. It holds
+  # FACTORY_TOKEN, so it runs on a fresh runner with no .NET and runs no code from the branch: the
+  # Factory scripts come from a second checkout of the commit this workflow runs from (ADR 0001,
+  # #71). Applying a patch and committing run no repo code: git runs no hooks and reads no global
+  # config (Enable-FactoryGitIsolation).
+  #
+  # The checkout must hold the tree open-pr saved the change against, or the run fails (the
+  # branch moved). The staged files are checked against the open-pr allow-list again before any
+  # write. A dry run does the same, replaying prepare's setup diff first when there is no PRD, and
+  # makes no GitHub writes.
+  publish-pr:
+    name: publish-pr
+    needs: [prepare, implement, open-pr]
+    # always(): open-pr runs under always(), so a skipped ancestor would otherwise skip this job.
+    if: always() && needs.open-pr.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: work
+    env:
+      FACTORY_PATH: ${{ needs.open-pr.outputs.factory_path }}
+      PRD_NUMBER: ${{ needs.open-pr.outputs.prd_number }}
+    outputs:
+      pr_number: ${{ steps.publish.outputs.pr_number }}
+    steps:
+      - name: Check out the trusted Factory scripts
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: trusted
+          sparse-checkout: scripts/Factory
+
+      # The same ref open-pr checked out: the Analyzer bump branch, or the default branch.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ needs.implement.outputs.branch || needs.prepare.outputs.branch }}
+          path: work
+
+      - name: Download the change
+        uses: actions/download-artifact@v7
+        with:
+          name: factory-change
+          path: ${{ runner.temp }}/factory-change
+
+      - name: Download prepare's dry-run files
+        if: env.FACTORY_PATH == 'analyzer' && env.PRD_NUMBER == ''
+        uses: actions/download-artifact@v7
+        with:
+          name: factory-dry-run-prepare
+          path: ${{ runner.temp }}/factory-prepare-dry-run
+
+      - name: Commit, push and open PR
+        id: publish
+        env:
+          FACTORY_TOKEN: ${{ env.DRY_RUN != 'true' && secrets.FACTORY_TOKEN || '' }}
+          BRANCH: ${{ needs.open-pr.outputs.branch }}
+          TITLE: ${{ needs.open-pr.outputs.title }}
+          BASE_TREE: ${{ needs.open-pr.outputs.base_tree }}
+          CHANGE: ${{ runner.temp }}/factory-change
+          SETUP_DIFF: ${{ env.FACTORY_PATH == 'analyzer' && env.PRD_NUMBER == '' && format('{0}/factory-prepare-dry-run/changes.diff', runner.temp) || '' }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: >
+          ../trusted/scripts/Factory/Publish-FactoryChange.ps1
+          -Branch $env:BRANCH
+          -Title $env:TITLE
+          -CommitMessagePath "$env:CHANGE/commit-message.txt"
+          -BodyPath "$env:CHANGE/pr-body.md"
+          -PatchPath "$env:CHANGE/changes.diff"
+          -BaseTree $env:BASE_TREE
+          -SetupDiffPath "$env:SETUP_DIFF"
+          -Base $env:BASE
+          -ExistingBranch:($env:FACTORY_PATH -eq 'analyzer')
+          -ArtifactDirectory "$env:RUNNER_TEMP/factory-publish"
+          -DryRun:($env:DRY_RUN -eq 'true')
+
   await-merge:
     name: await-merge
-    needs: open-pr
-    # always(): open-pr itself runs under always(), so a skipped prepare (Lightweight path) would
+    needs: publish-pr
+    # always(): publish-pr runs under always(), so a skipped prepare (Lightweight path) would
     # otherwise skip this job too.
-    if: always() && needs.open-pr.result == 'success' && needs.open-pr.outputs.pr_number != ''
+    if: always() && needs.publish-pr.result == 'success' && needs.publish-pr.outputs.pr_number != ''
     runs-on: ubuntu-latest
     # CI's full suite runs on two OSes (~40 min each) and may run twice after a branch update.
     timeout-minutes: 200
@@ -589,7 +693,7 @@ jobs:
       - name: Wait for the PR to merge
         env:
           GH_TOKEN: ${{ secrets.FACTORY_TOKEN }}
-          PR_NUMBER: ${{ needs.open-pr.outputs.pr_number }}
+          PR_NUMBER: ${{ needs.publish-pr.outputs.pr_number }}
         run: ./scripts/Factory/Wait-FactoryMerge.ps1 -PullRequest $env:PR_NUMBER -TimeoutMinutes 180
 
   # Analyzer bump only (a Lightweight bump has no PRD and no changelog version): run the
@@ -700,7 +804,7 @@ jobs:
 
   notify-failure:
     name: notify-failure
-    needs: [detect, prepare, implement, open-pr, await-merge, release-check, release, await-publish]
+    needs: [detect, prepare, implement, open-pr, publish-pr, await-merge, release-check, release, await-publish]
     if: failure() && inputs.dry_run != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -729,7 +833,7 @@ jobs:
       - name: Comment and assign the owner
         env:
           GH_TOKEN: ${{ secrets.FACTORY_TOKEN }}
-          NUMBER: ${{ needs.implement.outputs.prd_number || needs.prepare.outputs.prd_number || inputs.resume_prd || needs.open-pr.outputs.pr_number }}
+          NUMBER: ${{ needs.implement.outputs.prd_number || needs.prepare.outputs.prd_number || inputs.resume_prd || needs.publish-pr.outputs.pr_number }}
           OWNER: ${{ github.repository_owner }}
           NOTE: ${{ needs.await-publish.outputs.failure_note || needs.open-pr.outputs.failure_note }}
         run: ./scripts/Factory/Send-FactoryFailure.ps1 -Number "$env:NUMBER" -JobsPath "$env:RUNNER_TEMP/jobs.json" -Assignee $env:OWNER -Note "$env:NOTE"

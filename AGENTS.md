@@ -244,8 +244,12 @@ scripts interactively; their `-Local` switch uses your own `gh` login and git cr
 Isolation rules for Factory changes:
 - Claude, and every build or test of code Claude wrote, runs as the sandbox user
   (`Initialize-FactorySandbox.ps1`, `Invoke-FactorySandbox`/`Invoke-FactoryClaude` in
-  `Sandbox.ps1`). Never run repo code as the runner user in a job that later holds
-  `FACTORY_TOKEN`; split the job instead (see `release-check` and `release`).
+  `Sandbox.ps1`). Never run repo code as the runner user in a job that holds `FACTORY_TOKEN`
+  once Claude may have edited the repo. Split the job instead, and give the token only to the
+  second job (see `open-pr`/`publish-pr` and `release-check`/`release`). A token step after a
+  Claude step runs Factory scripts saved before the Claude step, or checked out from
+  `github.sha`, never the edited checkout's. `scripts/Factory/tests/FactoryWorkflow.Tests.ps1`
+  checks this for `open-pr`, `publish-pr` and `prepare`.
 - Scripts that commit or push call `Enable-FactoryGitIsolation` (no hooks, no global or system
   git config) unless `-Local`.
 - Call native commands through `Invoke-Native`. Quote the end-of-options marker (`'--'`):

@@ -11,6 +11,16 @@ committing, pushing, opening the PR, merging and tagging. The checks, not Claude
 decide whether a Ticket is done. Write tokens (`FACTORY_TOKEN`) never reach a Claude step, so a
 prompt injection in fetched web content can't push, merge or publish.
 
+Keeping the token out of the Claude step is not enough on its own. Any process left behind by the
+runner user can read the environment of a later step in the same job, and Claude-written code
+could leave one behind. So the boundary is per job: **no job that holds `FACTORY_TOKEN` runs code
+Claude may have written as the runner user.** Claude, and every build or test of its code, runs as
+a separate sandbox user. A job that must run repo code as the runner user after Claude has edited
+the repo is split, and the token goes only to the second job, on a fresh runner (`open-pr` and
+`publish-pr`, `release-check` and `release`). A token step that follows a Claude step in the same
+job runs Factory scripts saved before that Claude step, or checked out from the workflow's own
+commit, and never the scripts in the edited checkout.
+
 ## Considered Options
 
 - **Run the whole `/update-nuget-packages` skill in one `claude -p` session.** This was rejected.
@@ -22,7 +32,16 @@ prompt injection in fetched web content can't push, merge or publish.
   `tests/` and `scripts/`, and never `pkgsrc/`, editorconfigs, MSBuild files or inline
   suppressions.
 
+- **Run the freshness re-check in the sandbox instead of splitting `open-pr`.** This was
+  rejected (#71). It would keep repo code and the token in one job, and its safety would depend on
+  killing every sandbox process before the publish step. A separate `publish-pr` job, which runs
+  no `dotnet` and applies a patch artifact, gives a boundary that is easier to check.
+
 ## Consequences
+
+- `open-pr` hands its change to `publish-pr` as a patch artifact (`factory-change`). `publish-pr`
+  refuses the patch if the branch's tree changed in the meantime, and it checks the open-pr
+  allow-list again before it pushes.
 
 - Release notes are best effort. If the Claude step fails or finds nothing, the Release goes ahead
   without those notes.
