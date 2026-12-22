@@ -83,6 +83,9 @@ $script:FactorySandboxPassThrough = @(
     'CI', 'GITHUB_ACTIONS', 'TERM', 'LANG'
 )
 
+# Set by sudo -H for the sandbox user, so never removed. PATH is set explicitly instead.
+$script:FactorySandboxIdentity = @('HOME', 'USER', 'LOGNAME', 'SHELL', 'MAIL', 'PATH')
+
 # Runs a command as the sandbox user and writes its standard output to the pipeline (standard
 # error goes to the log). $LASTEXITCODE holds its exit code; 124 means -TimeoutMinutes ran out.
 # -Environment adds variables (e.g. CLAUDE_CODE_OAUTH_TOKEN for Claude); they are passed through
@@ -120,9 +123,15 @@ function Invoke-FactorySandbox {
         if ($preserve.Count -gt 0) {
             $command += "--preserve-env=$($preserve -join ',')"
         }
-        # env -u drops the secrets even if sudoers keeps the caller's environment; PATH is set
-        # here because sudo's secure_path would otherwise replace it.
-        $command += @('--', '/usr/bin/env') + @($secrets | Where-Object { -not $Environment.ContainsKey($_) } | ForEach-Object { '-u'; $_ }) + "PATH=$env:PATH"
+        # The runner's sudo keeps the caller's environment, so env -u drops every variable of this
+        # process (by name; values never reach a command line) except the ones kept on purpose and
+        # those sudo sets for the sandbox user. Without this, XDG_RUNTIME_DIR sends dotnet to the
+        # runner user's /run/user folder. PATH is set here because sudo's secure_path would
+        # otherwise replace it.
+        $keep = @($preserve) + @($script:FactorySandboxIdentity)
+        $remove = @($secrets) + @(Get-ChildItem env: | ForEach-Object Name) |
+            Where-Object { $keep -notcontains $_ } | Select-Object -Unique
+        $command += @('--', '/usr/bin/env') + @($remove | ForEach-Object { '-u'; $_ }) + "PATH=$env:PATH"
         if ($TimeoutMinutes -gt 0) {
             $command += @('timeout', '--kill-after=60', "$($TimeoutMinutes)m")
         }
