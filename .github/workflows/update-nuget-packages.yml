@@ -765,19 +765,17 @@ jobs:
         run: |
           $dir = "$env:RUNNER_TEMP/release-check-diag"
           New-Item -ItemType Directory -Force $dir | Out-Null
-          foreach ($name in 'ProbeA', 'ProbeB', 'ProbeC', 'ProbeD') {
+          foreach ($name in 'ProbeE', 'ProbeF') {
             Copy-Item ./scripts/CheckNugetDependenciesMatchProps.cs "./scripts/$name.cs"
           }
-          dotnet ./scripts/ProbeA.cs > $null
-          Write-Host "A direct: exit $LASTEXITCODE"
-          Set-Content "$dir/b.ps1" "Set-StrictMode -Version Latest; `$ErrorActionPreference = 'Stop'; dotnet ./scripts/ProbeB.cs > `$null; Write-Host `"B strict+stop: exit `$LASTEXITCODE`""
-          & "$dir/b.ps1"
-          $out = dotnet ./scripts/ProbeC.cs 2>&1
-          Write-Host "C stdout piped: exit $LASTEXITCODE"; $out | Select-Object -Last 3 | Write-Host
-          Set-Content "$dir/d-inner.ps1" "dotnet ./scripts/ProbeD.cs; Write-Host `"D nested: exit `$LASTEXITCODE`""
-          Set-Content "$dir/d-outer.ps1" "Set-StrictMode -Version Latest; `$ErrorActionPreference = 'Stop'; & '$dir/d-inner.ps1'"
-          & "$dir/d-outer.ps1"
+          git pull
+          dotnet ./scripts/ProbeE.cs > $null
+          Write-Host "E plain after git pull: exit $LASTEXITCODE"
+          dotnet run --file ./scripts/ProbeF.cs > $null
+          Write-Host "F dotnet run --file after git pull: exit $LASTEXITCODE"
           Remove-Item ./scripts/Probe?.cs
+          ./scripts/New-ReleaseTag.ps1 -Patch -SkipTests -ChecksOnly
+          Write-Host "H New-ReleaseTag.ps1 alone: exit $LASTEXITCODE"
 
       - name: Run the release checks
         id: check
