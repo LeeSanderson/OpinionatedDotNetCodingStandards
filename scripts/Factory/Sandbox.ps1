@@ -1,7 +1,8 @@
 #Requires -Version 7
 # Runs untrusted work for the Factory: Claude Code, and the build and tests of code Claude wrote.
 # Shared by every Claude step (Tickets #63, build repair #66, release notes #67). Dot-source this
-# file after Actions.ps1. Nothing here is unit tested; ConvertFrom-ClaudeResult in Factory.psm1 is.
+# file after Actions.ps1. tests/Sandbox.Tests.ps1 checks the setfacl arguments; the rest is checked
+# by live runs, and ConvertFrom-ClaudeResult in Factory.psm1 is unit tested.
 #
 # ADR 0001: a Claude step must never see FACTORY_TOKEN or a git credential. A job that loops
 # over Tickets has to hold FACTORY_TOKEN in the same step as Claude, a later step of the prepare
@@ -55,7 +56,9 @@ function Grant-FactorySandboxAccess {
         Invoke-Native sudo setfacl --modify "u:${User}:x" $parent | Out-Null
         $parent = Split-Path -Parent $parent
     }
-    $recursive = if ($Recurse) { @('--recursive') } else { @() }
+    # @(...) around the if: the if alone returns the bare string '--recursive', and splatting a
+    # string passes it one character at a time.
+    $recursive = @(if ($Recurse) { '--recursive' })
     Invoke-Native sudo setfacl @recursive --modify $Acl $Path | Out-Null
 }
 
