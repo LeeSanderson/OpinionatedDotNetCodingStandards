@@ -542,14 +542,14 @@ jobs:
         if: env.FACTORY_PATH == 'analyzer'
         continue-on-error: true
         env:
-          VERSION: ${{ steps.changelog.outputs.version }}
+          RELEASE_VERSION: ${{ steps.changelog.outputs.version }}
           SECTION_PATH: ${{ steps.changelog.outputs.changelog_section_path }}
           BODY_PATH: ${{ steps.changelog.outputs.body_path }}
           COMMIT_MESSAGE_PATH: ${{ steps.changelog.outputs.commit_message_path }}
         run: >
           ./scripts/Factory/Add-ReleaseNotes.ps1
           -NotesDirectory "$env:RUNNER_TEMP/factory-open-pr/release-notes"
-          -Version $env:VERSION
+          -Version $env:RELEASE_VERSION
           -SectionPath $env:SECTION_PATH
           -BodyPath $env:BODY_PATH
           -CommitMessagePath $env:COMMIT_MESSAGE_PATH
@@ -756,52 +756,13 @@ jobs:
         with:
           global-json-file: global.json
 
-      # Diagnostics for MSB4181 (see below), dry run only: a file-based app's first restore passes
-      # when a step runs it directly and fails inside the release scripts. Each variant runs its own
-      # copy of the check, so each restores cold (the restore cache is keyed on the file path).
-      - name: Restore the dependency sync check in different contexts (dry run, diagnostics)
-        if: inputs.dry_run == true
-        continue-on-error: true
-        run: |
-          $dir = "$env:RUNNER_TEMP/release-check-diag"
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          foreach ($name in 'ProbeE', 'ProbeF') {
-            Copy-Item ./scripts/CheckNugetDependenciesMatchProps.cs "./scripts/$name.cs"
-          }
-          git pull
-          dotnet ./scripts/ProbeE.cs > $null
-          Write-Host "E plain after git pull: exit $LASTEXITCODE"
-          dotnet run --file ./scripts/ProbeF.cs > $null
-          Write-Host "F dotnet run --file after git pull: exit $LASTEXITCODE"
-          Remove-Item ./scripts/Probe?.cs
-          ./scripts/New-ReleaseTag.ps1 -Patch -SkipTests -ChecksOnly
-          Write-Host "H New-ReleaseTag.ps1 alone: exit $LASTEXITCODE"
-
+      # Never name an env var after an MSBuild property: MSBuild reads the environment as properties,
+      # and VERSION=v1.0.4 became $(Version), which made every restore here fail with MSB4181.
       - name: Run the release checks
         id: check
         env:
-          VERSION: ${{ inputs.release_version || needs.open-pr.outputs.version }}
-        run: ./scripts/Factory/Invoke-FactoryRelease.ps1 -Version $env:VERSION -CheckOnly
-
-      # The dependency sync check's restore fails on the runner with no NuGet error (MSB4181), and
-      # not in a container with the same SDK. A detailed log and binlog show what restore saw.
-      - name: Diagnose the dependency sync check
-        if: failure()
-        continue-on-error: true
-        run: |
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/release-check-diag" | Out-Null
-          Get-ChildItem env: | Where-Object Name -Match '^(DOTNET|NUGET|XDG|TMP|TEMP|HOME|MSBUILD)' | Format-Table -AutoSize | Out-String -Width 300 | Write-Host
-          dotnet build ./scripts/CheckNugetDependenciesMatchProps.cs -v:detailed "-bl:$env:RUNNER_TEMP/release-check-diag/check-deps.binlog" *> "$env:RUNNER_TEMP/release-check-diag/check-deps.log"
-          Get-Content "$env:RUNNER_TEMP/release-check-diag/check-deps.log" | Select-String -Pattern 'error|warn|NU\d{4}|exception|denied' | Select-Object -First 60 | ForEach-Object Line
-
-      - name: Upload the release-check diagnostics
-        if: failure() || inputs.dry_run == true
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-check-diag
-          path: ${{ runner.temp }}/release-check-diag
-          if-no-files-found: ignore
-          retention-days: 7
+          RELEASE_VERSION: ${{ inputs.release_version || needs.open-pr.outputs.version }}
+        run: ./scripts/Factory/Invoke-FactoryRelease.ps1 -Version $env:RELEASE_VERSION -CheckOnly
 
   # Tags the commit release-check passed, with FACTORY_TOKEN so that release.yml triggers. It runs
   # no repo code beyond the release-tag script, re-checks the changelog heading and fails if main
@@ -831,9 +792,9 @@ jobs:
         id: tag
         env:
           FACTORY_TOKEN: ${{ secrets.FACTORY_TOKEN }}
-          VERSION: ${{ inputs.release_version || needs.open-pr.outputs.version }}
+          RELEASE_VERSION: ${{ inputs.release_version || needs.open-pr.outputs.version }}
           CHECKED_COMMIT: ${{ needs.release-check.outputs.commit }}
-        run: ./scripts/Factory/Invoke-FactoryRelease.ps1 -Version $env:VERSION -CheckedCommit $env:CHECKED_COMMIT
+        run: ./scripts/Factory/Invoke-FactoryRelease.ps1 -Version $env:RELEASE_VERSION -CheckedCommit $env:CHECKED_COMMIT
 
   # Watches the release.yml run the tag push started; succeeds only when it publishes. On failure
   # its failure_note (the tag already exists, the failing release.yml step and a link) is added
