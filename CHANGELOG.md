@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.0.4]
+
+### Changed
+
+- Bumped Meziantou.Analyzer from 3.0.357 to 3.0.359.
+- Meziantou.Analyzer 3.0.358: `MA0036` now also reports classes that contain only nested
+  types, which it previously missed, and suggests making them static.
+
 ## [v1.0.3]
 
 ### Added
