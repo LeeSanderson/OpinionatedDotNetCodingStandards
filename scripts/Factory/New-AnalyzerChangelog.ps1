@@ -49,7 +49,7 @@ $prdBody = Get-Content -LiteralPath $PrdBodyPath -Raw
 
 Push-Location $Root
 try {
-    $tags = @(Invoke-Native git tag --list 'v*')
+    $tags = @(Invoke-Native git tag --list | Where-Object { $_ -clike 'v*' })
     $version = (Get-NextVersionTag -Tag $tags -Bump Patch).Next
 
     $rules = @{}

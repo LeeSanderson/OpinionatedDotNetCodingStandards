@@ -73,6 +73,28 @@ Describe 'Factory scripts' {
         @($offenders) | Should -BeNullOrEmpty
     }
 
+    # On Linux, PowerShell expands a * in any argument that reaches a native command through a
+    # variable or splat, which every wrapper does, so 'v*' or '*' turns into the matching file names.
+    It 'never pass a * to a native-command wrapper' {
+        $functions = 'Invoke-Native', 'Invoke-FactorySandbox', 'Invoke-WithFactoryGitCredential', 'Invoke-FactoryCommit'
+        $scripts = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..') -File | Where-Object Extension -In '.ps1', '.psm1'
+        $offenders = foreach ($script in $scripts) {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$null)
+            $calls = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true)
+            foreach ($call in $calls) {
+                $strings = $call.CommandElements | Where-Object {
+                    $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
+                    $_ -is [System.Management.Automation.Language.ExpandableStringExpressionAst]
+                }
+                if ($functions -contains $call.GetCommandName() -and ($strings | Where-Object { $_.Value.Contains('*') })) {
+                    "$($script.Name):$($call.Extent.StartLineNumber)"
+                }
+            }
+        }
+
+        @($offenders) | Should -BeNullOrEmpty
+    }
+
     It 'have one native-command wrapper, Invoke-Native' {
         $scripts = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..') -Filter '*.ps1' -File
         $wrappers = foreach ($script in $scripts) {

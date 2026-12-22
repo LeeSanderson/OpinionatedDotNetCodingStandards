@@ -1,7 +1,8 @@
 #Requires -Version 7
 # Runs untrusted work for the Factory: Claude Code, and the build and tests of code Claude wrote.
 # Shared by every Claude step (Tickets #63, build repair #66, release notes #67). Dot-source this
-# file after Actions.ps1. Nothing here is unit tested; ConvertFrom-ClaudeResult in Factory.psm1 is.
+# file after Actions.ps1. tests/Sandbox.Tests.ps1 checks the setfacl arguments; the rest is checked
+# by live runs, and ConvertFrom-ClaudeResult in Factory.psm1 is unit tested.
 #
 # ADR 0001: a Claude step must never see FACTORY_TOKEN or a git credential. A job that loops
 # over Tickets has to hold FACTORY_TOKEN in the same step as Claude, a later step of the prepare
@@ -52,10 +53,18 @@ function Grant-FactorySandboxAccess {
     }
     $parent = Split-Path -Parent $Path
     while ($parent -and $parent -ne '/') {
-        Invoke-Native sudo setfacl --modify "u:${User}:x" $parent | Out-Null
+        # Only a parent with no entry for the user yet gets traverse-only access. --modify replaces
+        # an existing entry, so without this check the .git grant would cut the checkout root,
+        # granted rwX just before, down to x, and listing the checkout would fail.
+        $entries = @(Invoke-Native sudo getfacl --omit-header --absolute-names $parent)
+        if (-not ($entries -match "^user:$([regex]::Escape($User)):")) {
+            Invoke-Native sudo setfacl --modify "u:${User}:x" $parent | Out-Null
+        }
         $parent = Split-Path -Parent $parent
     }
-    $recursive = if ($Recurse) { @('--recursive') } else { @() }
+    # @(...) around the if: the if alone returns the bare string '--recursive', and splatting a
+    # string passes it one character at a time.
+    $recursive = @(if ($Recurse) { '--recursive' })
     Invoke-Native sudo setfacl @recursive --modify $Acl $Path | Out-Null
 }
 
@@ -79,6 +88,9 @@ $script:FactorySandboxPassThrough = @(
     'DOTNET_ROOT', 'DOTNET_NOLOGO', 'DOTNET_CLI_TELEMETRY_OPTOUT', 'DOTNET_SKIP_FIRST_TIME_EXPERIENCE',
     'CI', 'GITHUB_ACTIONS', 'TERM', 'LANG'
 )
+
+# Set by sudo -H for the sandbox user, so never removed. PATH is set explicitly instead.
+$script:FactorySandboxIdentity = @('HOME', 'USER', 'LOGNAME', 'SHELL', 'MAIL', 'PATH')
 
 # Runs a command as the sandbox user and writes its standard output to the pipeline (standard
 # error goes to the log). $LASTEXITCODE holds its exit code; 124 means -TimeoutMinutes ran out.
@@ -117,9 +129,15 @@ function Invoke-FactorySandbox {
         if ($preserve.Count -gt 0) {
             $command += "--preserve-env=$($preserve -join ',')"
         }
-        # env -u drops the secrets even if sudoers keeps the caller's environment; PATH is set
-        # here because sudo's secure_path would otherwise replace it.
-        $command += @('--', '/usr/bin/env') + @($secrets | Where-Object { -not $Environment.ContainsKey($_) } | ForEach-Object { '-u'; $_ }) + "PATH=$env:PATH"
+        # The runner's sudo keeps the caller's environment, so env -u drops every variable of this
+        # process (by name; values never reach a command line) except the ones kept on purpose and
+        # those sudo sets for the sandbox user. Without this, XDG_RUNTIME_DIR sends dotnet to the
+        # runner user's /run/user folder. PATH is set here because sudo's secure_path would
+        # otherwise replace it.
+        $keep = @($preserve) + @($script:FactorySandboxIdentity)
+        $remove = @($secrets) + @(Get-ChildItem env: | ForEach-Object Name) |
+            Where-Object { $keep -notcontains $_ } | Select-Object -Unique
+        $command += @('--', '/usr/bin/env') + @($remove | ForEach-Object { '-u'; $_ }) + "PATH=$env:PATH"
         if ($TimeoutMinutes -gt 0) {
             $command += @('timeout', '--kill-after=60', "$($TimeoutMinutes)m")
         }
