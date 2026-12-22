@@ -37,7 +37,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Actions.ps1')
 Import-Module (Join-Path $PSScriptRoot 'Factory.psm1') -Force
 
-$tag = Get-FactoryReleaseTag -Tag @(Invoke-Native git tag --list 'v*') -Version $Version
+$tag = Get-FactoryReleaseTag -Tag @(Invoke-Native git tag --list | Where-Object { $_ -clike 'v*' }) -Version $Version
 $releaseTagScript = Join-Path $PSScriptRoot '..' 'New-ReleaseTag.ps1'
 
 if ($CheckOnly) {

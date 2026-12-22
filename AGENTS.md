@@ -253,7 +253,9 @@ Isolation rules for Factory changes:
 - Scripts that commit or push call `Enable-FactoryGitIsolation` (no hooks, no global or system
   git config) unless `-Local`.
 - Call native commands through `Invoke-Native`. Quote the end-of-options marker (`'--'`):
-  PowerShell drops a bare `--` before any function sees it.
+  PowerShell drops a bare `--` before any function sees it. Never pass a `*` through it: on
+  Linux PowerShell expands it to matching file names. Filter in PowerShell instead, or call
+  the command directly with a quoted literal. `tests/Actions.Tests.ps1` checks both rules.
 
 Failures: `notify-failure` comments on the PRD (Analyzer bump) or PR (Lightweight bump) and
 assigns the repo owner. A failure before either exists opens a tracking issue instead.

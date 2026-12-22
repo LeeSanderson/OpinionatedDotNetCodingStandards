@@ -65,8 +65,13 @@ if (-not $SkipWorkspace) {
     Grant-FactorySandboxAccess -User $User -Path (Join-Path $Workspace '.git') -Recurse -Acl "u:${User}:rX,d:u:${User}:rX"
 
     # Build output under the checkout is the sandbox's business; Microsoft.Build.Tasks.Git would
-    # otherwise refuse a repository owned by another user.
-    Invoke-Native sudo -n -H -u $User git config --global --add safe.directory '*' | Out-Null
+    # otherwise refuse a repository owned by another user. Called directly, not through
+    # Invoke-Native: on Linux PowerShell expands a * passed through a variable to the file names
+    # here, and only a quoted literal in the call itself reaches git unchanged.
+    & sudo -n -H -u $User git config --global --add safe.directory '*' | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not add safe.directory '*' for $User (git exit code $LASTEXITCODE)."
+    }
 }
 
 if ($env:DOTNET_ROOT -and (Test-Path -LiteralPath $env:DOTNET_ROOT) -and $env:DOTNET_ROOT.StartsWith($HOME)) {
