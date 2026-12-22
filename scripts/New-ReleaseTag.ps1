@@ -21,7 +21,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$selected = @($Major, $Minor, $Patch) | Where-Object { $_ }
+# @(...) around the pipeline: one match comes back as a bare switch, which has no Count under the
+# strict mode the Factory runs this script in.
+$selected = @(@($Major, $Minor, $Patch) | Where-Object { $_ })
 if ($selected.Count -eq 0) {
     Write-Error "Specify exactly one of -Major, -Minor, or -Patch."
     exit 1
