@@ -1,8 +1,7 @@
+# One top-level BeforeAll only: Pester 5 (the CI Windows image) keeps just the last one.
 BeforeAll {
     . (Join-Path $PSScriptRoot '..' 'Actions.ps1')
-}
 
-BeforeAll {
     # Saves and restores every variable that steers git, so a test that isolates git config
     # never leaks into the next one.
     function Save-GitEnvironment {
