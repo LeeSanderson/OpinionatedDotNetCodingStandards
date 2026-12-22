@@ -218,6 +218,7 @@ out until the first dry runs are reviewed (#69). The dispatch inputs:
 | `dry_run` | No GitHub writes; the generated bodies, changelog and diffs are uploaded as artifacts. |
 | `force_package` | `Name@version`: treat that one package version as the only target, even when nothing is outdated. |
 | `resume_prd` | PRD number: continue an unfinished Analyzer bump on its branch from the next open Ticket. |
+| `release_version` | `vX.Y.Z`: only run release-check, release and await-publish for a version already merged with its changelog heading (e.g. after a failed release). With `dry_run`, only the checks run. |
 
 ```powershell
 gh workflow run update-nuget-packages.yml -f dry_run=true -f force_package=Meziantou.Analyzer@3.0.359

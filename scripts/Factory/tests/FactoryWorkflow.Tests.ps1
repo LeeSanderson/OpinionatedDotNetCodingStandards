@@ -37,6 +37,18 @@ Describe 'The Factory workflow' {
         Get-Job 'publish-pr' | Should -Match '(?m)^    if: .*!cancelled\(\)'
     }
 
+    # release_version with dry_run runs the release checks alone; the tag must never be pushed then.
+    It 'never tags on a dry run' {
+        Get-Job 'release' | Should -Match '(?m)^    if: .*inputs\.dry_run != true'
+    }
+
+    # release_version skips detect, and with it every job that edits the repo or runs Claude.
+    It 'skips detect, and so every bump job, for a release-only run' {
+        Get-Job 'detect' | Should -Match '(?m)^    if: .*inputs\.release_version == '''''
+        Get-Job 'release-check' | Should -Match 'inputs\.release_version \|\| needs\.open-pr\.outputs\.version'
+        Get-Job 'release' | Should -Match 'inputs\.release_version \|\| needs\.open-pr\.outputs\.version'
+    }
+
     It 'runs prepare''s publish script from the copy saved before any Claude step' {
         $job = Get-Job 'prepare'
 

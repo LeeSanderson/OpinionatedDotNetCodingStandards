@@ -8,6 +8,7 @@
 #   Lightweight bump: detect -> open-pr -> publish-pr -> await-merge
 #   Analyzer bump:    detect -> prepare -> implement -> open-pr -> publish-pr -> await-merge -> release-check -> release -> await-publish
 #   Resumed (resume_prd): implement -> open-pr -> publish-pr -> await-merge -> release-check -> release -> await-publish
+#   Release only (release_version): release-check -> release -> await-publish (release-check alone on a dry run)
 #
 # Credentials: checkout never persists a credential. GITHUB_TOKEN gets read-only permissions per job.
 # Every write to GitHub (push, PR, merge, comment) uses FACTORY_TOKEN, because events caused by
@@ -48,6 +49,11 @@ on:
         type: string
         required: false
         default: ""
+      release_version:
+        description: "vX.Y.Z: only release this version, already merged with its changelog heading on main (skips every bump job). With dry_run, runs the release checks without tagging."
+        type: string
+        required: false
+        default: ""
 
 # One Factory run at a time; queue rather than cancel, since a cancelled run can leave a branch or
 # PR half made.
@@ -73,8 +79,9 @@ env:
 jobs:
   detect:
     name: detect
-    # resume_prd continues an existing PRD, so there is nothing to detect or prepare.
-    if: inputs.resume_prd == ''
+    # resume_prd continues an existing PRD, so there is nothing to detect or prepare; release_version
+    # only releases, so skipping detect skips every bump job after it.
+    if: inputs.resume_prd == '' && inputs.release_version == ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -723,8 +730,9 @@ jobs:
     name: release-check
     needs: [open-pr, await-merge]
     if: >-
-      always() && needs.await-merge.result == 'success' &&
-      needs.open-pr.outputs.prd_number != '' && needs.open-pr.outputs.version != ''
+      always() && !cancelled() && (inputs.release_version != '' ||
+      (needs.await-merge.result == 'success' &&
+      needs.open-pr.outputs.prd_number != '' && needs.open-pr.outputs.version != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -751,8 +759,28 @@ jobs:
       - name: Run the release checks
         id: check
         env:
-          VERSION: ${{ needs.open-pr.outputs.version }}
+          VERSION: ${{ inputs.release_version || needs.open-pr.outputs.version }}
         run: ./scripts/Factory/Invoke-FactoryRelease.ps1 -Version $env:VERSION -CheckOnly
+
+      # The dependency sync check's restore fails on the runner with no NuGet error (MSB4181), and
+      # not in a container with the same SDK. A detailed log and binlog show what restore saw.
+      - name: Diagnose the dependency sync check
+        if: failure()
+        continue-on-error: true
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/release-check-diag" | Out-Null
+          Get-ChildItem env: | Where-Object Name -Match '^(DOTNET|NUGET|XDG|TMP|TEMP|HOME|MSBUILD)' | Format-Table -AutoSize | Out-String -Width 300 | Write-Host
+          dotnet build ./scripts/CheckNugetDependenciesMatchProps.cs -v:detailed "-bl:$env:RUNNER_TEMP/release-check-diag/check-deps.binlog" *> "$env:RUNNER_TEMP/release-check-diag/check-deps.log"
+          Get-Content "$env:RUNNER_TEMP/release-check-diag/check-deps.log" | Select-String -Pattern 'error|warn|NU\d{4}|exception|denied' | Select-Object -First 60 | ForEach-Object Line
+
+      - name: Upload the release-check diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-check-diag
+          path: ${{ runner.temp }}/release-check-diag
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Tags the commit release-check passed, with FACTORY_TOKEN so that release.yml triggers. It runs
   # no repo code beyond the release-tag script, re-checks the changelog heading and fails if main
@@ -760,7 +788,7 @@ jobs:
   release:
     name: release
     needs: [open-pr, release-check]
-    if: always() && needs.release-check.result == 'success'
+    if: always() && needs.release-check.result == 'success' && inputs.dry_run != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -782,7 +810,7 @@ jobs:
         id: tag
         env:
           FACTORY_TOKEN: ${{ secrets.FACTORY_TOKEN }}
-          VERSION: ${{ needs.open-pr.outputs.version }}
+          VERSION: ${{ inputs.release_version || needs.open-pr.outputs.version }}
           CHECKED_COMMIT: ${{ needs.release-check.outputs.commit }}
         run: ./scripts/Factory/Invoke-FactoryRelease.ps1 -Version $env:VERSION -CheckedCommit $env:CHECKED_COMMIT
 
